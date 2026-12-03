@@ -152,6 +152,12 @@ weather data. Cross-checked against `s3://swarm-floodrsct-data` (live, 2026-12-0
 (declarations × adjacency), binding-freeze footprints (cone × SFHA), forecast
 cones themselves.
 
+**Sourcing path:** filed as `fc-etl` source candidates on NEX-49 (comment
+`e2fe777b`), requester [NEX-174](https://linear.app/nextshiftconsulting/issue/NEX-174).
+Each maps to a `sources/<juris>/<source>/source.toml` under the etl() contract
+v0.1 — NFHL/NLD/NSI/tides are adapter-reuse, `us/fema-nfip-policies` needs a
+paged-API adapter. PostGIS is authority; Snowflake stays a sink.
+
 ## 8. Platform — rides the DOA project's live lane
 
 `mvp1-mobile`'s blocked side is everything server-side (Cognito, Aurora,
