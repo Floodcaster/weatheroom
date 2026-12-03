@@ -27,6 +27,7 @@
 
 <div class="shell">
   <header>
+    <img class="mark" src="/brand/Favicon.svg" alt="" width="20" height="20" />
     <h1>MORATORIUM</h1>
     <nav>
       {#each SCENES as s}
@@ -46,7 +47,8 @@
 <style>
   :global(body) { margin: 0; background: #0b1d2a; color: #e8f0f2; font-family: system-ui; }
   .shell { display: grid; grid-template-rows: auto 1fr auto; height: 100dvh; }
-  header { padding: .6rem .8rem; display: flex; gap: 1rem; align-items: baseline; flex-wrap: wrap; }
+  header { padding: .6rem .8rem; display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
+  .mark { display: block; }
   h1 { font-size: 1rem; letter-spacing: .18em; margin: 0; }
   nav { display: flex; gap: .4rem; }
   button { background: #16303f; color: #e8f0f2; border: 1px solid #2a4a5c; border-radius: .4rem; padding: .35rem .7rem; font-size: .85rem; }
