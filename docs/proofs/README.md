@@ -8,6 +8,8 @@ Playwright (Chromium 131, 390×844 mobile viewport) against
 | `scene-sf-v1.png` | San Francisco | `scene-sf-v1.pmtiles` (107 ZCTAs) | ZCTA outlines + low `flood_pct_a` fills over the Esri dark basemap; Treasure Island clearly bounded |
 | `scene-pajaro-v1.png` | Pajaro / Watsonville | `scene-pajaro-v1.pmtiles` (48 ZCTAs) | Uniform high-A-zone fill — Pajaro Valley is a floodplain; the fill IS the March 2023 story |
 | `scene-la-v1.png` | Los Angeles | `scene-la-v1.pmtiles` (295 ZCTAs) | Flood-percentage gradient across the basin; lighter patches = hills |
+| `scene-la-3d-v1.png` | Los Angeles 3D | `scene-la-v1.geojson` via deck.gl | deck.gl `GeoJsonLayer` over MapLibre with `flood_pct_a` elevation (0–100 → 0–900 m) |
+| `scene-pajaro-3d-v1.png` | Pajaro 3D | `scene-pajaro-v1.geojson` via deck.gl | Same extrusion layer over the floodplain scene |
 
 Test note: the only console noise was raster-tile `ERR_ABORTED`s
 during `flyTo` scene swaps (in-flight fetches cancelled by `setStyle`),

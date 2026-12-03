@@ -2,16 +2,20 @@
   import { onMount } from 'svelte';
   import maplibregl from 'maplibre-gl';
   import 'maplibre-gl/dist/maplibre-gl.css';
+  import { MapboxOverlay } from '@deck.gl/mapbox';
   import { SCENES, FLOOD_PHYSICS, BINDING_WAIT_DAYS } from './rules.js';
   import { sceneStyle } from './sceneStyle.js';
   import { loadPack } from './packLoader.js';
+  import { sceneDeckLayer } from './deckScene.js';
 
   let scene = $state(SCENES[0]);
+  let pitched = $state(false);
   let mapEl;
   let map;
+  let overlay;
 
   onMount(() => {
-    loadPack(scene.id).then(() => {
+    loadPack(scene.id).then(async () => {
       map = new maplibregl.Map({
         container: mapEl,
         style: sceneStyle(scene.id),
@@ -19,16 +23,26 @@
         zoom: scene.zoom,
       });
       map.addControl(new maplibregl.NavigationControl());
+      overlay = new MapboxOverlay({
+        interleaved: true,
+        layers: [await sceneDeckLayer(scene.id)],
+      });
+      map.addControl(overlay);
     });
     return () => map?.remove();
   });
 
-  function pick(s) {
+  async function pick(s) {
     scene = s;
-    loadPack(s.id).then(() => {
-      map?.setStyle(sceneStyle(s.id));
-      map?.flyTo({ center: s.center, zoom: s.zoom });
-    });
+    await loadPack(s.id);
+    map?.setStyle(sceneStyle(s.id));
+    map?.flyTo({ center: s.center, zoom: s.zoom, pitch: pitched ? 55 : 0 });
+    overlay?.setProps({ layers: [await sceneDeckLayer(s.id)] });
+  }
+
+  function toggle3d() {
+    pitched = !pitched;
+    map?.easeTo({ pitch: pitched ? 55 : 0 });
   }
 </script>
 
@@ -40,6 +54,7 @@
       {#each SCENES as s}
         <button class:active={scene.id === s.id} onclick={() => pick(s)}>{s.name}</button>
       {/each}
+      <button class:active={pitched} onclick={toggle3d}>3D</button>
     </nav>
   </header>
 
