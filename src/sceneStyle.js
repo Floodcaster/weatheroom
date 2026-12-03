@@ -1,7 +1,10 @@
 // Per-scene MapLibre style over the ZCTA-grain flood pack.
 // Layer name in every pack: `zones` (properties: zcta, county,
 // flood_pct_a, flood_pct_x500, flood_pct_x, sfha).
-// Basemap: CARTO dark raster (OSM data) so SFHA fills read on mobile.
+// Basemap: Esri World Dark Gray (public, no key) so SFHA fills read on mobile.
+// The `scene` source key `scene-<id>-v1` is registered at runtime by
+// loadPack() in packLoader.js (in-memory PMTiles source — hosts without
+// HTTP byte-serving, e.g. Pages static assets, can't range-read).
 
 export function sceneStyle(sceneId) {
   return {
@@ -9,14 +12,17 @@ export function sceneStyle(sceneId) {
     sources: {
       basemap: {
         type: 'raster',
-        tiles: ['https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png'],
+        tiles: [
+          'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+        ],
         tileSize: 256,
-        attribution: '© OpenStreetMap contributors © CARTO · Flood data: FEMA/Census TIGER (public domain)',
-        maxzoom: 19,
+        attribution:
+          'Basemap: Esri, USGS, NOAA · Flood data: FEMA/Census TIGER (public domain)',
+        maxzoom: 16,
       },
       scene: {
         type: 'vector',
-        url: `pmtiles:///packs/scene-${sceneId}-v1.pmtiles`,
+        url: `pmtiles://scene-${sceneId}-v1`,
       },
     },
     layers: [

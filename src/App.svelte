@@ -2,32 +2,33 @@
   import { onMount } from 'svelte';
   import maplibregl from 'maplibre-gl';
   import 'maplibre-gl/dist/maplibre-gl.css';
-  import { Protocol } from 'pmtiles';
   import { SCENES, FLOOD_PHYSICS, BINDING_WAIT_DAYS } from './rules.js';
   import { sceneStyle } from './sceneStyle.js';
-
-  const protocol = new Protocol();
-  maplibregl.addProtocol('pmtiles', protocol.tile);
+  import { loadPack } from './packLoader.js';
 
   let scene = $state(SCENES[0]);
   let mapEl;
   let map;
 
   onMount(() => {
-    map = new maplibregl.Map({
-      container: mapEl,
-      style: sceneStyle(scene.id),
-      center: scene.center,
-      zoom: scene.zoom,
+    loadPack(scene.id).then(() => {
+      map = new maplibregl.Map({
+        container: mapEl,
+        style: sceneStyle(scene.id),
+        center: scene.center,
+        zoom: scene.zoom,
+      });
+      map.addControl(new maplibregl.NavigationControl());
     });
-    map.addControl(new maplibregl.NavigationControl());
     return () => map?.remove();
   });
 
   function pick(s) {
     scene = s;
-    map?.setStyle(sceneStyle(s.id));
-    map?.flyTo({ center: s.center, zoom: s.zoom });
+    loadPack(s.id).then(() => {
+      map?.setStyle(sceneStyle(s.id));
+      map?.flyTo({ center: s.center, zoom: s.zoom });
+    });
   }
 </script>
 
