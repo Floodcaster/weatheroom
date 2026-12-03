@@ -1,0 +1,15 @@
+{
+  "environment": "TEST_ONLY",
+  "pack_id": "PACK-SCENE-LA-V1",
+  "aoi_id": "AOI-SCENE-LA-V1",
+  "scene_id": "la",
+  "event": "DR-4699",
+  "content_sha256": "c32fe405257ed1b272b3006684a5ab70eec2e7fa5e339a01b1ac3aa7e3773300",
+  "size_bytes": 1010612,
+  "data_license": "FEMA NFHL-derived ZCTA aggregates (US public domain) + Census TIGER (public domain); TEST_ONLY presentation derivative",
+  "grain": "zcta5",
+  "note": "ZCTA-grain flood percentages, not per-polygon SFHA. Properties: zcta, county, flood_pct_a, flood_pct_x500, flood_pct_x, sfha.",
+  "download_uri": "https://weatheroom.app/packs/scene-la-v1.pmtiles",
+  "authoritative": false,
+  "purpose": "PRESENTATION"
+}

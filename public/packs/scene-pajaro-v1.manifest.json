@@ -1,0 +1,15 @@
+{
+  "environment": "TEST_ONLY",
+  "pack_id": "PACK-SCENE-PAJARO-V1",
+  "aoi_id": "AOI-SCENE-PAJARO-V1",
+  "scene_id": "pajaro",
+  "event": "DR-4699",
+  "content_sha256": "a848a7c595b20cd4eb3bb4dee910b0e1d30410067f78c2e934d1599d660c0d35",
+  "size_bytes": 633375,
+  "data_license": "FEMA NFHL-derived ZCTA aggregates (US public domain) + Census TIGER (public domain); TEST_ONLY presentation derivative",
+  "grain": "zcta5",
+  "note": "ZCTA-grain flood percentages, not per-polygon SFHA. Properties: zcta, county, flood_pct_a, flood_pct_x500, flood_pct_x, sfha.",
+  "download_uri": "https://weatheroom.app/packs/scene-pajaro-v1.pmtiles",
+  "authoritative": false,
+  "purpose": "PRESENTATION"
+}

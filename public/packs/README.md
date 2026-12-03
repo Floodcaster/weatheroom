@@ -22,7 +22,15 @@ The pack convention is lifted verbatim from `fc-mobile-poc-seat-*/map-pack/`:
 
 ## Status
 
-No real packs yet — the app currently falls back to the MapLibre demo style.
-First packs get cut from `s3://swarm-floodrsct-data/raw/` CA-AOI extracts
-(FIRM zones, USACE levees, NSI structures) per the gap list in
-`docs/DESIGN.md`.
+`scene-{sf,la,pajaro}-v1.pmtiles` are live — ZCTA-grain FEMA flood
+percentages + TIGER boundaries, joined at build time from
+`s3://swarm-floodrsct-data/raw/geocertdb2026/` (450 ZCTAs across
+06075/06081/06001, 06037, 06053/06087). Each pack has a sibling
+`scene-<id>-v1.manifest.json` with its sha256 pin. Lineage copies +
+source GeoJSON are archived at
+`s3://swarm-floodrsct-data/processed/weatheroom-packs/v1/`
+(presentation derivative, not a governed bronze write).
+
+Honest limit: ZCTA grain — a ZCTA marked `sfha` means "contains SFHA
+area," not "every parcel inside is flood zone." Per-polygon SFHA waits
+on the filed NFHL request (NEX-174).

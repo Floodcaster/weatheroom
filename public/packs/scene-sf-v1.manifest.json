@@ -1,0 +1,15 @@
+{
+  "environment": "TEST_ONLY",
+  "pack_id": "PACK-SCENE-SF-V1",
+  "aoi_id": "AOI-SCENE-SF-V1",
+  "scene_id": "sf",
+  "event": "DR-4699",
+  "content_sha256": "6b86fec860b2ba3b6133175c57cac6ea122da2946f77c600f3606d473d018752",
+  "size_bytes": 505954,
+  "data_license": "FEMA NFHL-derived ZCTA aggregates (US public domain) + Census TIGER (public domain); TEST_ONLY presentation derivative",
+  "grain": "zcta5",
+  "note": "ZCTA-grain flood percentages, not per-polygon SFHA. Properties: zcta, county, flood_pct_a, flood_pct_x500, flood_pct_x, sfha.",
+  "download_uri": "https://weatheroom.app/packs/scene-sf-v1.pmtiles",
+  "authoritative": false,
+  "purpose": "PRESENTATION"
+}
