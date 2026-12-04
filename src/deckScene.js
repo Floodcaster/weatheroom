@@ -43,7 +43,8 @@ function fillColor(g) {
   };
 }
 
-export function buildLayers(features, g, { pitched = false, waterT = 0, leveeTrips = null, warT = 0 } = {}) {
+export function buildLayers(features, g, { pitched = false, waterT = 0, leveeTrips = null, warT = 0, mark = null } = {}) {
+  const TONE = { risk: [255, 90, 70], steal: [255, 217, 122], wound: [255, 60, 60], map: [127, 196, 232] };
   const layers = [
     // TACMAP: levee defense lines — a pulse travels each segment; cyan while
     // it holds, red once the water is through. TripsLayer owns the motion.
@@ -63,6 +64,23 @@ export function buildLayers(features, g, { pitched = false, waterT = 0, leveeTri
             jointRounded: true,
             fadeTrail: true,
             updateTriggers: { getColor: [g.phase] },
+          }),
+        ]
+      : []),
+    // Market-brief callout — tone-colored pulse ring on the current stop
+    ...(mark
+      ? [
+          new ScatterplotLayer({
+            id: 'briefmark',
+            data: [{ position: mark.center }],
+            getPosition: (d) => d.position,
+            getRadius: mark.radius ?? 700,
+            filled: false,
+            stroked: true,
+            getLineColor: [...(TONE[mark.tone] ?? TONE.map), 240],
+            getLineWidth: 4,
+            lineWidthUnits: 'pixels',
+            updateTriggers: { getLineColor: [mark.tone] },
           }),
         ]
       : []),

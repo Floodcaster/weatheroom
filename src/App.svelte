@@ -9,6 +9,7 @@
   import { THUMBS } from './thumbs.js';
   import { getGeojson, buildLayers } from './deckScene.js';
   import { leveesFor, leveeTrips } from './warroom.js';
+  import { buildBrief } from './briefing.js';
   import { createGame, tick, act, evalMedals } from './game.js';
   import { startAudio, setRain, tickSound, deadSound, breach, bookBell } from './audio.js';
   import { loadProfile, createProfile, suggestHandle, postScore, getBoard } from './profile.js';
@@ -57,6 +58,10 @@
   let warT = 0;             // pulse clock (not reactive — feeds deck only)
   let warAnim;
 
+  // Market brief — scripted per-track flyover before the shift
+  let brief = $state(null); // {stops, i}
+  let briefTimer;
+
   const deadlineDay = $derived(scene.floodDay - BINDING_WAIT_DAYS);
 
   onMount(() => {
@@ -92,7 +97,7 @@
       g = createGame(scene, { features }, undefined, share);
       refresh();
     });
-    return () => { clearInterval(timer); clearInterval(warAnim); map?.remove(); };
+    return () => { clearInterval(timer); clearInterval(warAnim); clearTimeout(briefTimer); map?.remove(); };
   });
 
   let negRung = false; // margin-call bell — edge-triggered on net<0
@@ -103,10 +108,35 @@
       negRung = true;
       bookBell();
     }
-    if (overlay && features) overlay.setProps({ layers: buildLayers(features, g, { pitched, waterT, leveeTrips: trips, warT }) });
+    const mark = brief ? { center: brief.stops[brief.i].center, tone: brief.stops[brief.i].tone } : null;
+    if (overlay && features) overlay.setProps({ layers: buildLayers(features, g, { pitched, waterT, leveeTrips: trips, warT, mark }) });
+  }
+
+  function playBrief() {
+    if (!g || !features) return;
+    brief = buildBrief(g, features);
+    if (!brief) return;
+    runStop(0);
+  }
+
+  function runStop(i) {
+    if (!brief || i >= brief.stops.length) { skipBrief(); return; }
+    brief = { ...brief, i };
+    const st = brief.stops[i];
+    map?.easeTo({ center: st.center, zoom: st.zoom, pitch: 45, duration: 2600 });
+    refresh();
+    briefTimer = setTimeout(() => runStop(i + 1), 3300);
+  }
+
+  function skipBrief() {
+    clearTimeout(briefTimer);
+    brief = null;
+    map?.easeTo({ center: scene.center, zoom: scene.zoom, pitch: pitched ? 55 : 0, duration: 1200 });
+    refresh();
   }
 
   function startShift() {
+    if (brief) skipBrief();
     startAudio();
     g.phase = 'play';
     refresh();
@@ -170,6 +200,7 @@
     map?.setStyle(sceneStyle(s.id, warroom));
     map?.flyTo({ center: s.center, zoom: s.zoom, pitch: pitched ? 55 : 0 });
     refresh();
+    playBrief(); // market orientation — the flyover before the shift
   }
 
   function newGame() {
@@ -358,7 +389,21 @@
     </div>
   {/if}
 
-  {#if g?.phase === 'title'}
+  {#if brief}
+    <div class="brief-slate">
+      <p class="bs-tag" data-tone={brief.stops[brief.i].tone}>{brief.stops[brief.i].tag}</p>
+      <p class="bs-line">{brief.stops[brief.i].line}</p>
+      <p class="bs-sub">{brief.stops[brief.i].sub}</p>
+      <div class="bs-dots">
+        {#each brief.stops as _, j}
+          <span class:on={j === brief.i}></span>
+        {/each}
+      </div>
+      <button class="chip" onclick={skipBrief}>SKIP BRIEF ▸</button>
+    </div>
+  {/if}
+
+  {#if g?.phase === 'title' && !brief}
     <div class="overlay">
       <div class="card">
         <h2>MORAMORA</h2>
@@ -494,6 +539,7 @@
           </div>
         {:else}
           <button class="go" onclick={startShift}>START SHIFT</button>
+          <button class="chip" onclick={playBrief} title="market flyover — top risks, steals, breach point">▶ MARKET BRIEF</button>
         {/if}
       </div>
     </div>
@@ -698,6 +744,19 @@
     text-shadow: 0 2px 10px #000, 0 0 24px rgba(255,60,50,.6); }
   .breachbanner .claimtick { display: block; margin-top: .3rem; color: #ffd97a; letter-spacing: .1em;
     font-size: .8rem; font-variant-numeric: tabular-nums; }
+  .brief-slate { position: fixed; left: 50%; bottom: 7vh; transform: translateX(-50%); z-index: 45;
+    width: min(340px, 92vw); background: rgba(8, 20, 30, .88); border: 1px solid #2a4a5c;
+    border-radius: .6rem; padding: .7rem .9rem; text-align: center; backdrop-filter: blur(3px); }
+  .bs-tag { font-size: .66rem; letter-spacing: .28em; font-weight: 800; margin: 0; }
+  .bs-tag[data-tone='risk'] { color: #ff6a5e; }
+  .bs-tag[data-tone='steal'] { color: #ffd97a; }
+  .bs-tag[data-tone='wound'] { color: #ff4040; }
+  .bs-tag[data-tone='map'] { color: #7fc4e8; }
+  .bs-line { font-weight: 800; font-size: .92rem; margin: .25rem 0 0; }
+  .bs-sub { font-size: .74rem; color: #8fb3c0; margin: .15rem 0 0; }
+  .bs-dots { display: flex; gap: .3rem; justify-content: center; margin: .5rem 0 .4rem; }
+  .bs-dots span { width: 6px; height: 6px; border-radius: 50%; background: #2a4a5c; }
+  .bs-dots span.on { background: #ffd97a; }
   .t-thumb { position: absolute; right: .6rem; top: .6rem; width: 88px; opacity: .9; }
   .t-thumb path { fill: rgba(61, 128, 160, .35); stroke: rgba(127, 196, 232, .6); stroke-width: .4; }
   .t-thumb path.sfha { fill: rgba(61, 155, 209, .5); stroke: rgba(160, 220, 245, .75); }
