@@ -108,14 +108,17 @@
       negRung = true;
       bookBell();
     }
-    const mark = brief ? { center: brief.stops[brief.i].center, tone: brief.stops[brief.i].tone } : null;
+    const mark = brief ? { center: brief.stops[brief.i].center, tone: brief.stops[brief.i].tone, radius: 450 + (warT % 15) * 55 } : null;
     if (overlay && features) overlay.setProps({ layers: buildLayers(features, g, { pitched, waterT, leveeTrips: trips, warT, mark }) });
   }
 
+  let briefWasWar = false;
   function playBrief() {
     if (!g || !features) return;
     brief = buildBrief(g, features);
     if (!brief) return;
+    briefWasWar = warroom;
+    if (!warroom) toggleWarroom(); // satellite — a blank dark flyover teaches nothing
     runStop(0);
   }
 
@@ -131,6 +134,7 @@
   function skipBrief() {
     clearTimeout(briefTimer);
     brief = null;
+    if (!briefWasWar && warroom) toggleWarroom();
     map?.easeTo({ center: scene.center, zoom: scene.zoom, pitch: pitched ? 55 : 0, duration: 1200 });
     refresh();
   }
@@ -305,8 +309,10 @@
     warAnim = setInterval(() => {
       warT = ((performance.now() - t0) / 100) % 100;
       // straight to deck — no svelte spread, ~8fps is plenty for a pulse
-      if (overlay && features && g)
-        overlay.setProps({ layers: buildLayers(features, g, { pitched, waterT, leveeTrips: trips, warT }) });
+      if (overlay && features && g) {
+        const mark = brief ? { center: brief.stops[brief.i].center, tone: brief.stops[brief.i].tone, radius: 450 + (warT % 15) * 55 } : null;
+        overlay.setProps({ layers: buildLayers(features, g, { pitched, waterT, leveeTrips: trips, warT, mark }) });
+      }
     }, 120);
     refresh();
   }
