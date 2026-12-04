@@ -10,7 +10,7 @@
   import { getGeojson, buildLayers } from './deckScene.js';
   import { leveesFor, leveeTrips } from './warroom.js';
   import { createGame, tick, act, evalMedals } from './game.js';
-  import { startAudio, setRain, tickSound, deadSound, breach } from './audio.js';
+  import { startAudio, setRain, tickSound, deadSound, breach, bookBell } from './audio.js';
   import { loadProfile, createProfile, suggestHandle, postScore, getBoard } from './profile.js';
   import { train, ALGOS } from './rl/train.js';
   import { encodeState, stepAction } from './rl/adapter.js';
@@ -95,9 +95,14 @@
     return () => { clearInterval(timer); clearInterval(warAnim); map?.remove(); };
   });
 
+  let negRung = false; // margin-call bell — edge-triggered on net<0
   function refresh() {
     if (!g) return;
     g = { ...g }; // new ref → deck updateTriggers + svelte reactivity
+    if (!negRung && g.premiums - g.claims - g.fines < 0 && (g.premiums > 0 || g.fines > 0)) {
+      negRung = true;
+      bookBell();
+    }
     if (overlay && features) overlay.setProps({ layers: buildLayers(features, g, { pitched, waterT, leveeTrips: trips, warT }) });
   }
 
@@ -153,6 +158,7 @@
     scene = s;
     clearInterval(timer);
     scanned = null; waterT = 0; hist = []; winner = null;
+    negRung = false;
     trips = null; // new track, new levee bbox
     await loadPack(s.id);
     features = (await getGeojson(s.id)).features;
@@ -164,7 +170,7 @@
 
   function newGame() {
     g = createGame(scene, { features }, undefined, share);
-    tool = 'bind'; scanned = null; waterT = 0; board = null; hist = []; winner = null;
+    tool = 'bind'; scanned = null; waterT = 0; board = null; hist = []; winner = null; negRung = false;
     refresh();
   }
 
@@ -240,7 +246,7 @@
 
   async function challenge_a_friend() {
     const who = profile?.handle ?? 'a friend';
-    const code = profile?.code ? `&code=${profile.code}` : '';
+    const code = profile?.myCode ? `&code=${profile.myCode}` : '';
     const botParam = winner?.config ? `&bot=${serialize(winner.config)}` : '';
     const link = `${location.origin}/?s=${scene.id}${code}&vs=${who}:${coveredPct}${botParam}`;
     const text = `MORAMORA — ${who} covered ${coveredPct}% of demand in ${scene.name}. Beat it: ${link}`;
@@ -566,6 +572,7 @@
           <button class="go" onclick={challenge_a_friend}>CHALLENGE A FRIEND</button>
           <button class="go" onclick={newGame}>PLAY AGAIN</button>
         </div>
+        {#if profile?.myCode}<p class="dim invite">your invite: <b>{profile.myCode}</b> — it rides your challenge links</p>{/if}
         {#if shared}<p class="dim">{shared}</p>{/if}
       </div>
     </div>

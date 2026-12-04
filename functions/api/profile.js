@@ -14,10 +14,10 @@ export async function onRequestPost({ request, env }) {
   if (existing) {
     const p = JSON.parse(await env.PLAYERS.get(`profile:${existing}`));
     if (p.handle !== clean) { p.handle = clean; await env.PLAYERS.put(`profile:${existing}`, JSON.stringify(p)); }
-    return json({ playerId: existing, handle: p.handle, returning: true });
+    return json({ playerId: existing, handle: p.handle, myCode: p.myCode ?? null, returning: true });
   }
 
-  // invite gate — codes live in KV as code:{CODE} → {"uses":n,"max":n}
+  // invite gate — codes live in KV as code:{CODE} → {"uses":n,"max":n,"owner"?:playerId}
   const ck = `code:${String(code || '').toUpperCase()}`;
   const raw = await env.PLAYERS.get(ck);
   if (!raw) return json({ error: 'bad code' }, 403);
@@ -28,9 +28,18 @@ export async function onRequestPost({ request, env }) {
 
   const playerId = crypto.randomUUID().slice(0, 12);
   const confirmToken = crypto.randomUUID();
-  await env.PLAYERS.put(`profile:${playerId}`, JSON.stringify({ email: email.toLowerCase(), handle: clean, code: ck.slice(5), verified: false, confirmToken, created: Date.now() }));
+  // Mint this player's own invite code — it rides their share links so
+  // code:{CODE}.owner + uses attributes every downstream registration.
+  const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const myCode = Array.from({ length: 6 }, () => A[crypto.getRandomValues(new Uint8Array(1))[0] % A.length]).join('');
+  await env.PLAYERS.put(`code:${myCode}`, JSON.stringify({ uses: 0, max: 50, owner: playerId }));
+  await env.PLAYERS.put(`profile:${playerId}`, JSON.stringify({
+    email: email.toLowerCase(), handle: clean, code: ck.slice(5),
+    invitedByPlayer: c.owner ?? null, myCode,
+    verified: false, confirmToken, created: Date.now(),
+  }));
   await env.PLAYERS.put(key, playerId);
-  return json({ playerId, handle: clean });
+  return json({ playerId, handle: clean, myCode });
 }
 
 export async function onRequestGet({ request, env }) {

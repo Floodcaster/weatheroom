@@ -48,6 +48,22 @@ export function deadSound() { // moratorium dead-button thunk
   o.start(); o.stop(ctx.currentTime + 0.22);
 }
 
+export function bookBell() { // margin call — the book just went negative
+  if (!ctx) return;
+  const strike = (t) => {
+    const o = ctx.createOscillator(), p = ctx.createOscillator(), gn = ctx.createGain();
+    o.type = 'square'; o.frequency.value = 1318.5;      // E6 body
+    p.type = 'sine'; p.frequency.value = 2637;          // metallic partial
+    gn.gain.setValueAtTime(0.0001, t);
+    gn.gain.exponentialRampToValueAtTime(0.13, t + 0.012);
+    gn.gain.exponentialRampToValueAtTime(0.001, t + 1.15);
+    o.connect(gn); p.connect(gn); gn.connect(ctx.destination);
+    o.start(t); p.start(t); o.stop(t + 1.2); p.stop(t + 1.2);
+  };
+  const t0 = ctx.currentTime;
+  strike(t0); strike(t0 + 0.55); strike(t0 + 1.1); // three tolls — call, call, call
+}
+
 export function breach() {
   try { navigator.vibrate?.([180, 60, 260]); } catch {}
   if (!ctx) return;
