@@ -71,19 +71,21 @@ export function stepAction(g, idx) {
   return { applied: !!applied, r };
 }
 
-// Dense shaping: premium accrual per in-force policy-day.
-function premiumTick(g) {
+function inForceCount(g) {
   let n = 0;
   for (const p of Object.values(g.parcels)) {
     if (p.boundDay != null && !p.voided && p.boundDay + BINDING_WAIT_DAYS <= g.day) n += 1;
   }
-  return n * 0.02;
+  return n;
 }
 
-// Terminal return: demand covered, FAIR Plan losses, strikes.
+// Terminal return: the game's own score first (covered% — what humans optimize
+// and what the board ranks), P&L as a gentle severity-normalized nudge so the
+// agent feels adverse selection without abandoning the coverage mandate.
 function terminal(g) {
   const coveredPct = g.totalDemand ? (g.coveredWeight / g.totalDemand) * 100 : 0;
-  return coveredPct - 0.2 * g.fairPlan - 5 * g.penalties.length;
+  const pnl = (g.premiums - 0.05 * g.claims - g.fines) / g.scene.severity;
+  return coveredPct - 0.2 * g.fairPlan - 5 * g.penalties.length + 0.5 * pnl;
 }
 
 // Run a full episode with a learner {act(stateKey)->idx, learn(s,a,r,s2,done), onEpisodeEnd}
@@ -102,8 +104,8 @@ export function runEpisode(agent, scene, geojson, seed = dailySeed(scene.id)) {
       agent.learn?.(s, a, r, s2, false);
       if (g.phase !== 'play') break;
     }
-    ret += premiumTick(g);
     tick(g);
+    ret += 0.02 * inForceCount(g); // dense early-bind nudge (in-force book earns)
   }
   ret += terminal(g);
   agent.onEpisodeEnd?.(terminal(g));

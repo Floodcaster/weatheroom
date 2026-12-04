@@ -3,16 +3,16 @@
   import maplibregl from 'maplibre-gl';
   import 'maplibre-gl/dist/maplibre-gl.css';
   import { MapboxOverlay } from '@deck.gl/mapbox';
-  import { SCENES, FLOOD_PHYSICS, BINDING_WAIT_DAYS, DAY_MS } from './rules.js';
+  import { SCENES, FLOOD_PHYSICS, BINDING_WAIT_DAYS, DAY_MS, CHALLENGES } from './rules.js';
   import { sceneStyle } from './sceneStyle.js';
-  import { loadPack } from './packLoader.js';
+  import { loadPack, loadRegistry, loadSceneManifest } from './packLoader.js';
   import { getGeojson, buildLayers } from './deckScene.js';
-  import { createGame, tick, act } from './game.js';
+  import { createGame, tick, act, evalMedals } from './game.js';
   import { startAudio, setRain, tickSound, deadSound, breach } from './audio.js';
   import { loadProfile, createProfile, suggestHandle, postScore, getBoard } from './profile.js';
   import { train, ALGOS } from './rl/train.js';
   import { encodeState, stepAction } from './rl/adapter.js';
-  import { botChoose, serialize, cfgName } from './bot.js';
+  import { botChoose, serialize, parseBot, cfgName } from './bot.js';
 
   let mapEl, map, overlay;
   let features = $state(null);
@@ -33,6 +33,9 @@
   // Challenge link: ?vs=Handle:61&s=stage
   const vs = new URLSearchParams(location.search).get('vs')?.split(':');
   const challenge = vs?.length === 2 ? { handle: vs[0], pct: +vs[1] } : null;
+  const sharedBot = parseBot(new URLSearchParams(location.search).get('bot'));
+  let tuned = $state(sharedBot ? { ...sharedBot } : null); // TUNE IT scratch copy
+  let community = $state([]); // [{id, author, teaches, scene}] community packs
 
   // RL trainer state
   let mode = $state('manual');        // manual | train | botwatch
@@ -58,14 +61,21 @@
       map.addControl(overlay);
       map.on('click', onMapClick);
       features = (await getGeojson(scene.id)).features;
-      const sParam = new URLSearchParams(location.search).get('s');
-      const target = SCENES.find((s) => s.id === sParam) ?? scene;
+      // Community scenarios: registry → manifests → stage cards.
+      const reg = await loadRegistry();
+      community = (await Promise.all(reg.map(async (e) => {
+        try { return { ...e, scene: { ...await loadSceneManifest(e.id), community: true, author: e.author } }; }
+        catch { return null; }
+      }))).filter(Boolean);
+      const allScenes = [...SCENES, ...community.map((c) => c.scene)];
+      const sParam = new URLSearchParams(location.search).get('s') ?? new URLSearchParams(location.search).get('pack');
+      const target = allScenes.find((s) => s.id === sParam) ?? scene;
       if (target.id !== scene.id) {
         scene = target;
+        await loadPack(target.id);
         map.setStyle(sceneStyle(target.id));
         map.jumpTo({ center: target.center, zoom: target.zoom });
         features = (await getGeojson(target.id)).features;
-        await loadPack(target.id);
       }
       g = createGame(scene, { features });
       refresh();
@@ -107,7 +117,7 @@
         clearInterval(anim); g.phase = 'done'; refresh();
         if (profile) {
           g.coveredPct = coveredPct;
-          postScore(profile, scene.id, g).then(() => getBoard(scene.id)).then((b) => (board = b));
+          postScore(profile, scene.id, g, winner?.algo || 'HAND').then(() => getBoard(scene.id)).then((b) => (board = b));
         }
       }
     }, 50);
@@ -151,7 +161,7 @@
       profile.code = regCode.trim().toUpperCase();
       localStorage.setItem('mm_profile', JSON.stringify(profile));
       g.coveredPct = coveredPct;
-      await postScore(profile, scene.id, g);
+      await postScore(profile, scene.id, g, winner?.algo || 'HAND');
       board = await getBoard(scene.id);
     } catch (e) { regErr = e.message; }
   }
@@ -178,6 +188,11 @@
     tprog = { ep: 0, gen: 0, of: trainAlgo === 'cem' ? 8 : trainEps, best: null };
     winner = await train(trainAlgo, scene, { features }, trainEps, (p) => (tprog = p));
     if (winner.kind === 'config') botCfg = winner.config;
+  }
+
+  function runBotCfg(cfg, algo) {
+    winner = { kind: 'config', algo, config: cfg, score: null };
+    runWinner();
   }
 
   function runWinner() {
@@ -210,7 +225,8 @@
   async function challenge_a_friend() {
     const who = profile?.handle ?? 'a friend';
     const code = profile?.code ? `&code=${profile.code}` : '';
-    const link = `${location.origin}/?s=${scene.id}${code}&vs=${who}:${coveredPct}`;
+    const botParam = winner?.config ? `&bot=${serialize(winner.config)}` : '';
+    const link = `${location.origin}/?s=${scene.id}${code}&vs=${who}:${coveredPct}${botParam}`;
     const text = `MORAMORA — ${who} covered ${coveredPct}% of demand in ${scene.name}. Beat it: ${link}`;
     try { await navigator.clipboard.writeText(text); shared = 'link copied'; }
     catch { shared = link; }
@@ -297,6 +313,28 @@
         {:else}
           <p class="tag">Coverage binds in 30 days.<br />The river doesn't.</p>
         {/if}
+        {#if sharedBot}
+          <div class="botbox">
+            <p class="dim">{challenge?.handle ?? 'a friend'}'s bot — <b>{cfgName(sharedBot)}</b> <code>{serialize(sharedBot)}</code></p>
+            <div class="cta">
+              <button class="go" onclick={() => runBotCfg(sharedBot, cfgName(sharedBot))}>RUN THEIR BOT</button>
+              <button class="chip" onclick={() => (mode = 'tune')}>TUNE IT</button>
+            </div>
+          </div>
+        {/if}
+        {#if mode === 'tune' && tuned}
+          <div class="trainbox">
+            <div class="chips">
+              {#each ['any', 'sfha', 'x'] as z}
+                <button class="chip" class:active={tuned.zones === z} onclick={() => (tuned = { ...tuned, zones: z })}>{z.toUpperCase()}</button>
+              {/each}
+            </div>
+            <div class="eps">fuse headroom <input type="number" bind:value={tuned.headroom} min="0" max="15" style="width:3rem" /> d
+              · scan <input type="number" bind:value={tuned.scanPct} min="0" max="50" style="width:3rem" />%
+              · <label><input type="checkbox" checked={!!tuned.mitigate} onchange={(e) => (tuned = { ...tuned, mitigate: e.target.checked ? 1 : 0 })} /> mitigate</label></div>
+            <button class="go" onclick={() => runBotCfg(tuned, cfgName(tuned))}>RUN MY BOT</button>
+          </div>
+        {/if}
         {#if profile}
           <p class="welcome">welcome back, <b>{profile.handle}</b></p>
         {/if}
@@ -309,8 +347,30 @@
               <span class="s-tools">{s.tools.map((t) => TOOL_LABEL[t]).join(' · ')}</span>
             </button>
           {/each}
+          {#each community as c}
+            <button class="stage-card" class:sel={scene.id === c.scene.id} onclick={() => pickStage(c.scene)}>
+              <span class="s-no">COMMUNITY{c.author ? ` · by ${c.author}` : ''}</span>
+              <span class="s-name">{c.scene.name}</span>
+              <span class="s-phys">{FLOOD_PHYSICS[c.scene.physics]?.label ?? c.scene.physics} · {c.scene.days}d · {c.scene.pods} pods</span>
+              <span class="s-tools">{(c.scene.tools || []).map((t) => TOOL_LABEL[t]).join(' · ')}</span>
+              {#if c.teaches}<span class="s-teach">teaches: {c.teaches}</span>{/if}
+            </button>
+          {/each}
         </div>
         <p class="brief">{scene.event}</p>
+        {#if scene.sheet}
+          <div class="sheet">
+            <p><b>forecast</b> — {scene.sheet.forecast}</p>
+            <p><b>surface</b> — {scene.sheet.surface}</p>
+            <p><b>hazard</b> — {scene.sheet.hazard}</p>
+            {#if scene.severity}<p><b>severity</b> — ${scene.severity.toLocaleString()} median claim</p>{/if}
+            <div class="chips">
+              {#each scene.challenges ?? [] as c}
+                <span class="chip medal">★ {CHALLENGES[c].label} — {CHALLENGES[c].desc}</span>
+              {/each}
+            </div>
+          </div>
+        {/if}
         <div class="modes">
           <button class:active={mode === 'manual'} onclick={() => (mode = 'manual')}>PLAY</button>
           <button class:active={mode !== 'manual'} onclick={() => (mode = 'train')}>TRAIN BOT</button>
@@ -330,7 +390,7 @@
               </div>
             {/if}
             {#if winner}
-              <p class="dim">{winner.algo} trained — score {winner.score.toFixed(1)}{winner.config ? ` · ${cfgName(winner.config)}` : ''}</p>
+              <p class="dim">{winner.algo}{winner.score != null ? ` — score ${winner.score.toFixed(1)}` : ''}{winner.config ? ` · ${cfgName(winner.config)}` : ''}</p>
               <button class="go" onclick={runWinner}>WATCH IT RUN</button>
             {:else}
               <button class="go" onclick={startTraining}>TRAIN</button>
@@ -356,6 +416,18 @@
           <b>{g.fairPlan}</b> parcels to the FAIR Plan ·
           {g.boundCount} bound · {g.penalties.length} strikes
         </p>
+        <p class="pnl">
+          P&amp;L ${Math.round(g.premiums).toLocaleString()} premiums
+          − ${Math.round(g.claims).toLocaleString()} claims
+          − ${Math.round(g.fines).toLocaleString()} fines
+          = <b class:neg={g.premiums - g.claims - g.fines < 0}>
+            ${Math.round(g.premiums - g.claims - g.fines).toLocaleString()}</b>
+        </p>
+        <p class="dim">premiums ≈ $2.19/home-day · claims = county median ${(scene.severity ?? 0).toLocaleString()}/claim (NFIP, geocertdb) — that's actuarial science
+        </p>
+        {#if evalMedals(g).length}
+          <p class="medals">★ {evalMedals(g).map((m) => CHALLENGES[m].label).join(' · ')}</p>
+        {/if}
         {#if household}
           <p class="ledger">
             {scene.householdLabel}:
@@ -376,7 +448,7 @@
             <p class="b-head">TODAY'S BOARD — {scene.name.toUpperCase()}</p>
             {#each board as row, i}
               <div class="b-row" class:me={row.handle === profile?.handle}>
-                <span>#{i + 1} {row.handle}</span><span>{row.coveredPct}%</span>
+                <span>#{i + 1} {row.handle}{#if row.algo && row.algo !== 'HAND'} <i class="algo">{row.algo}</i>{/if}</span><span>{row.coveredPct}%</span>
               </div>
             {/each}
           </div>
@@ -482,6 +554,17 @@
   .eps input { background: #12293a; border: 1px solid #2a4a5c; border-radius: .3rem; color: #e8f0f2; padding: .2rem .3rem; }
   .tprog { font-size: .76rem; color: #ffd97a; font-variant-numeric: tabular-nums; margin-top: .4rem; }
   .chip.active { background: #2a6f8e; border-color: #4fa3c4; }
+  .botbox { border: 1px solid #2a4a5c; border-radius: .5rem; padding: .5rem; margin-top: .5rem; }
+  .botbox code { color: #ffd97a; font-size: .74rem; }
+  .pnl { font-size: .82rem; font-variant-numeric: tabular-nums; }
+  .pnl .neg, .neg { color: #ff9a7a; }
+  .algo { font-style: normal; font-size: .68rem; color: #ffd97a; border: 1px solid #4a5a3c; border-radius: .3rem; padding: 0 .3rem; margin-left: .2rem; }
+  .sheet { text-align: left; font-size: .72rem; color: #8fb3c0; border-top: 1px solid #2a4a5c; margin-top: .5rem; padding-top: .4rem; }
+  .sheet p { margin: .15rem 0; }
+  .sheet b { color: #ffd97a; font-weight: 600; }
+  .chip.medal { border: 1px solid #4a5a3c; color: #b8d08a; border-radius: .3rem; font-size: .68rem; }
+  .medals { color: #ffd97a; font-size: .8rem; }
+  .s-teach { font-size: .68rem; color: #b8d08a; font-style: italic; }
 
   footer { padding: .5rem .8rem; display: flex; justify-content: space-between; gap: 1rem; font-size: .75rem; flex-wrap: wrap; }
   .dim { color: #8fb3c0; }

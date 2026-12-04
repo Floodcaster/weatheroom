@@ -10,10 +10,37 @@ export const protocol = new Protocol();
 maplibregl.addProtocol('pmtiles', protocol.tile);
 
 const loaded = new Map();
+let communityIds = new Set();
+
+// Community scenarios register in /packs/community.json and ship as
+// /packs/community/<id>/scene-<id>-v1.{pmtiles,geojson,json} — the same
+// scene-<id>-v1 naming keeps the pmtiles protocol key consistent.
+export async function loadRegistry() {
+  try {
+    const r = await fetch('/packs/community.json');
+    if (!r.ok) return [];
+    const list = await r.json();
+    communityIds = new Set(list.map((e) => e.id));
+    return list;
+  } catch { return []; }
+}
+
+export function packUrl(sceneId, ext) {
+  return communityIds.has(sceneId)
+    ? `/packs/community/${sceneId}/scene-${sceneId}-v1.${ext}`
+    : `/packs/scene-${sceneId}-v1.${ext}`;
+}
+
+// Community stage manifest → a SCENES-shaped record.
+export async function loadSceneManifest(sceneId) {
+  const r = await fetch(packUrl(sceneId, 'json'));
+  if (!r.ok) throw new Error(`scene manifest ${r.status}`);
+  return r.json();
+}
 
 export async function loadPack(sceneId) {
   if (loaded.has(sceneId)) return;
-  const res = await fetch(`/packs/scene-${sceneId}-v1.pmtiles`);
+  const res = await fetch(packUrl(sceneId, 'pmtiles'));
   if (!res.ok) throw new Error(`pack fetch ${res.status}`);
   const buf = await res.arrayBuffer();
   const source = {

@@ -1,4 +1,4 @@
-// POST /api/score {playerId, stage, coveredPct, fairPlan, bound, strikes} → posted
+// POST /api/score {playerId, stage, coveredPct, fairPlan, bound, strikes, algo?} → posted
 // GET  /api/score?stage= → today's top 10 for that stage (daily seed = same storm)
 const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { 'content-type': 'application/json' } });
 
@@ -8,10 +8,11 @@ export async function onRequestPost({ request, env }) {
   const b = await request.json().catch(() => ({}));
   const p = b.playerId && await env.PLAYERS.get(`profile:${b.playerId}`);
   if (!p) return json({ error: 'unknown player' }, 401);
-  if (!['la', 'sf', 'pajaro'].includes(b.stage)) return json({ error: 'bad stage' }, 400);
+  if (!/^[a-z0-9-]{2,24}$/.test(b.stage || '')) return json({ error: 'bad stage' }, 400); // official + community stages
   const { handle } = JSON.parse(p);
   const entry = {
     handle,
+    algo: /^[A-Z_]{1,12}$/.test(b.algo || '') ? b.algo : 'HAND',
     coveredPct: Math.max(0, Math.min(100, b.coveredPct | 0)),
     fairPlan: b.fairPlan | 0, bound: b.bound | 0, strikes: b.strikes | 0,
     ts: Date.now(),

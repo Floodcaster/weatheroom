@@ -21,6 +21,23 @@ export const DAY_MS = 1500;
 // Daily action pool — spend-or-lose (critic fix F3: forces a decision cadence).
 export const BATTERY_PER_DAY = 4;
 
+// Desk economics — calibrated from geocertdb2026 NFIP claims
+// (s3://swarm-floodrsct-data/raw/geocertdb2026/nfip_claims_zcta.parquet,
+// median mean-loss-per-claim joined to county FIPS):
+//   LA County  $7,049 · SF County $11,528 · Monterey (Pajaro) $16,552
+// Premium: NFIP national average ≈ $800/yr → $2.19 per in-force day.
+// Fine: administrative penalty per strike (Ins. Code scale) — $5,000.
+export const PREMIUM_PER_DAY = 800 / 365;
+export const FINE_PER_STRIKE = 5000;
+export const MITIGATION_CREDIT = 0.4; // CRS-flavored claim reduction
+
+// Stage challenges — rally-stage medals. check ids evaluated in game.js.
+export const CHALLENGES = {
+  contrarian: { label: 'CONTRARIAN',   desc: 'cover ≥3 Zone X parcels — bet against the map' },
+  cleanbook:  { label: 'CLEAN BOOK',   desc: 'finish with zero strikes' },
+  ninth:      { label: 'NINTH STREET', desc: 'the household was covered when the water came' },
+};
+
 export const SCENES = [
   {
     id: 'la',
@@ -39,6 +56,13 @@ export const SCENES = [
     coneR0: 22,          // km — wide, noncommittal cone (pluvial unknown)
     coneR1: 7,
     tools: ['scan', 'bind'],
+    severity: 7049,      // median NFIP loss/claim, LA County (geocertdb2026)
+    sheet: {
+      forecast: 'AR breaks up — water falls anywhere on the map',
+      surface: 'scattered hits — Zone X takes losses too',
+      hazard: 'no shield this stage · moratorium slams day 16',
+    },
+    challenges: ['contrarian'],
     householdLabel: 'Sepulveda Basin block',
   },
   {
@@ -58,6 +82,13 @@ export const SCENES = [
     coneR0: 14,          // narrower — tide math is knowable, surge timing isn't
     coneR1: 4,
     tools: ['scan', 'bind', 'mitigate'],
+    severity: 11528,     // SF County
+    sheet: {
+      forecast: 'king tide is knowable · the surge band is not',
+      surface: 'correlated — the whole shoreline band floods at once',
+      hazard: 'double jeopardy: moratorium day 44 · §675.1 shield day 52',
+    },
+    challenges: ['cleanbook'],
     householdLabel: 'Mission Creek rowhouse',
   },
   {
@@ -77,6 +108,13 @@ export const SCENES = [
     coneR0: 9,           // the unknown is WHERE along the levee, not if
     coneR1: 1.5,
     tools: ['scan', 'bind', 'mitigate', 'pickup'],
+    severity: 16552,     // Monterey County — rural riverine hits hardest
+    sheet: {
+      forecast: 'the levee will go · WHERE along it is unknown',
+      surface: 'binary — the whole valley floor goes at the breach',
+      hazard: 'shortest fuse on the tour: 15 effective bind days',
+    },
+    challenges: ['ninth'],
     householdLabel: 'Ninth Street household',
   },
 ];

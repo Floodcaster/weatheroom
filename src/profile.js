@@ -27,13 +27,13 @@ export async function createProfile(email, handle, code) {
   return d;
 }
 
-export async function postScore(profile, stage, g) {
+export async function postScore(profile, stage, g, algo = 'HAND') {
   try {
     const r = await fetch('/api/score', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        playerId: profile.playerId, stage,
+        playerId: profile.playerId, stage, algo,
         coveredPct: g.coveredPct, fairPlan: g.fairPlan,
         bound: g.boundCount, strikes: g.penalties.length,
       }),

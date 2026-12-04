@@ -3,6 +3,7 @@
 // the water layer ramps in at flood. Called on every state change.
 import { GeoJsonLayer, ScatterplotLayer, TextLayer } from '@deck.gl/layers';
 import { BINDING_WAIT_DAYS } from './rules.js';
+import { packUrl } from './packLoader.js';
 
 const cache = new Map();
 
@@ -10,7 +11,7 @@ export function getGeojson(sceneId) {
   if (!cache.has(sceneId)) {
     cache.set(
       sceneId,
-      fetch(`/packs/scene-${sceneId}-v1.geojson`).then((r) => {
+      fetch(packUrl(sceneId, 'geojson')).then((r) => {
         if (!r.ok) throw new Error(`geojson ${r.status}`);
         return r.json();
       })

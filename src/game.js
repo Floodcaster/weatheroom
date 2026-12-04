@@ -1,6 +1,6 @@
 // MoraMora game engine — deterministic, seeded, pure-JS state machine.
 // Outcome resolves from (seed, ordered inputs) → replayable (DESIGN.md §9).
-import { BINDING_WAIT_DAYS, BATTERY_PER_DAY } from './rules.js';
+import { BINDING_WAIT_DAYS, BATTERY_PER_DAY, PREMIUM_PER_DAY, FINE_PER_STRIKE, MITIGATION_CREDIT } from './rules.js';
 
 export function mulberry32(seed) {
   let a = seed >>> 0;
@@ -95,7 +95,8 @@ export function createGame(scene, geojson, seed = dailySeed(scene.id)) {
     jitters,
     shield: false, moratoriumOn: false,
     penalties: [], fairPlan: 0,
-    coveredWeight: 0, boundCount: 0, floodedCount: 0,
+    coveredWeight: 0, boundCount: 0, floodedCount: 0, coveredParcels: [],
+    premiums: 0, claims: 0, fines: 0,
     log: [],
   };
 }
@@ -121,6 +122,14 @@ export function tick(g) {
   g.day += 1;
   g.battery = BATTERY_PER_DAY; // spend-or-lose refill
   g.cone = coneAt(g, g.day);
+
+  // Premium accrual: every in-force policy earns ~$2.19/day per demand unit.
+  // §61.11(d) — a bind counts only after the 30-day wait matures.
+  for (const p of Object.values(g.parcels)) {
+    if (p.boundDay != null && !p.voided && p.boundDay + BINDING_WAIT_DAYS <= g.day) {
+      g.premiums += PREMIUM_PER_DAY * p.demand;
+    }
+  }
 
   const s = g.scene;
   if (g.day === s.moratoriumDay) {
@@ -154,7 +163,7 @@ export function act(g, tool, zcta) {
   if (tool === 'bind') {
     g.battery -= 1;
     if (p.frozen) {
-      p.voided = true; g.penalties.push(`voided bind ${p.zcta} (moratorium)`);
+      p.voided = true; g.penalties.push(`voided bind ${p.zcta} (moratorium)`); g.fines += FINE_PER_STRIKE;
       say(g, `§61.11 strike — bind inside moratorium is VOID`);
       return { ok: true, voided: true };
     }
@@ -174,7 +183,7 @@ export function act(g, tool, zcta) {
   if (tool === 'pickup') {
     g.battery -= 1;
     if (g.shield) {
-      g.penalties.push(`illegal pickup ${p.zcta} (§675.1 shield)`);
+      g.penalties.push(`illegal pickup ${p.zcta} (§675.1 shield)`); g.fines += FINE_PER_STRIKE;
       say(g, 'Commissioner fine — non-renewal inside the shield');
       return { ok: true, fined: true };
     }
@@ -207,10 +216,30 @@ function resolveFlood(g) {
     if (!p.flooded) continue;
     g.floodedCount += 1;
     const inForce = p.boundDay != null && p.boundDay + BINDING_WAIT_DAYS <= s.floodDay;
-    if (inForce) covered += p.demand;
-    else if (!p.mitigated) g.fairPlan += 1;
+    if (inForce) {
+      covered += p.demand;
+      g.coveredParcels.push({ zcta: p.zcta, sfha: p.sfha });
+      // Median county claim × demand weight; mitigation earns the CRS credit.
+      g.claims += s.severity * p.demand * (p.mitigated ? 1 - MITIGATION_CREDIT : 1);
+    } else if (!p.mitigated) {
+      g.fairPlan += 1;
+    }
   }
   g.coveredWeight = covered;
   g.phase = 'flood';
   say(g, s.physics === 'levee' ? 'LEVEE BREACH' : 'the water arrives');
+}
+
+// Rally-stage medals — evaluated after the water. Ids from scene.challenges.
+export function evalMedals(g) {
+  const s = g.scene;
+  const checks = {
+    contrarian: () => g.coveredParcels.filter((p) => !p.sfha).length >= 3,
+    cleanbook: () => g.penalties.length === 0,
+    ninth: () => {
+      const h = g.parcels[g.householdZcta];
+      return h?.boundDay != null && h.boundDay + BINDING_WAIT_DAYS <= s.floodDay;
+    },
+  };
+  return (s.challenges || []).filter((id) => checks[id]?.()).map((id) => id);
 }
