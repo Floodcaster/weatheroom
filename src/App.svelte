@@ -10,6 +10,9 @@
   import { createGame, tick, act } from './game.js';
   import { startAudio, setRain, tickSound, deadSound, breach } from './audio.js';
   import { loadProfile, createProfile, suggestHandle, postScore, getBoard } from './profile.js';
+  import { train, ALGOS } from './rl/train.js';
+  import { encodeState, stepAction } from './rl/adapter.js';
+  import { botChoose, serialize, cfgName } from './bot.js';
 
   let mapEl, map, overlay;
   let features = $state(null);
@@ -30,6 +33,14 @@
   // Challenge link: ?vs=Handle:61&s=stage
   const vs = new URLSearchParams(location.search).get('vs')?.split(':');
   const challenge = vs?.length === 2 ? { handle: vs[0], pct: +vs[1] } : null;
+
+  // RL trainer state
+  let mode = $state('manual');        // manual | train | botwatch
+  let trainAlgo = $state('qtable');
+  let trainEps = $state(80);
+  let tprog = $state(null);
+  let winner = $state(null);
+  let botCfg = $state(null);
 
   const deadlineDay = $derived(scene.floodDay - BINDING_WAIT_DAYS);
 
@@ -163,6 +174,39 @@
     } catch {}
   }
 
+  async function startTraining() {
+    tprog = { ep: 0, gen: 0, of: trainAlgo === 'cem' ? 8 : trainEps, best: null };
+    winner = await train(trainAlgo, scene, { features }, trainEps, (p) => (tprog = p));
+    if (winner.kind === 'config') botCfg = winner.config;
+  }
+
+  function runWinner() {
+    mode = 'botwatch';
+    g = createGame(scene, { features });
+    g.phase = 'play';
+    refresh();
+    clearInterval(timer);
+    timer = setInterval(() => {
+      if (g.phase !== 'play') return;
+      let scans = 0, guard = 0;
+      while (g.battery > 0 && guard++ < 6) {
+        if (winner.kind === 'config') {
+          const a = botChoose(g, winner.config, scans);
+          if (!a) break;
+          if (a.tool === 'scan') scans += 1;
+          act(g, a.tool, a.zcta);
+        } else {
+          const { applied } = stepAction(g, winner.policy.act(encodeState(g), g));
+          if (!applied) break;
+        }
+      }
+      tick(g);
+      setRain(g.day / g.scene.floodDay);
+      if (g.phase === 'flood') runFlood();
+      refresh();
+    }, Math.round(DAY_MS * 0.6));
+  }
+
   async function challenge_a_friend() {
     const who = profile?.handle ?? 'a friend';
     const code = profile?.code ? `&code=${profile.code}` : '';
@@ -267,7 +311,34 @@
           {/each}
         </div>
         <p class="brief">{scene.event}</p>
-        <button class="go" onclick={startShift}>START SHIFT</button>
+        <div class="modes">
+          <button class:active={mode === 'manual'} onclick={() => (mode = 'manual')}>PLAY</button>
+          <button class:active={mode !== 'manual'} onclick={() => (mode = 'train')}>TRAIN BOT</button>
+        </div>
+        {#if mode === 'train'}
+          <div class="trainbox">
+            <div class="chips">
+              {#each Object.keys(ALGOS) as a}
+                <button class="chip" class:active={trainAlgo === a} onclick={() => (trainAlgo = a)}>{ALGOS[a]}</button>
+              {/each}
+            </div>
+            <div class="eps">episodes <input type="number" bind:value={trainEps} min="10" max="500" style="width:4rem" /></div>
+            {#if tprog}
+              <div class="tprog">
+                {trainAlgo === 'cem' ? `gen ${tprog.gen}/${tprog.of}` : `ep ${tprog.ep}/${tprog.of}`}
+                {tprog.best != null ? ` · best ${tprog.best.toFixed(1)}` : ''}
+              </div>
+            {/if}
+            {#if winner}
+              <p class="dim">{winner.algo} trained — score {winner.score.toFixed(1)}{winner.config ? ` · ${cfgName(winner.config)}` : ''}</p>
+              <button class="go" onclick={runWinner}>WATCH IT RUN</button>
+            {:else}
+              <button class="go" onclick={startTraining}>TRAIN</button>
+            {/if}
+          </div>
+        {:else}
+          <button class="go" onclick={startShift}>START SHIFT</button>
+        {/if}
       </div>
     </div>
   {/if}
@@ -276,7 +347,10 @@
     <div class="overlay">
       <div class="card report">
         <h2>MORAMORA — {scene.name}</h2>
-        <p class="verdict">{scene.pods} pods. {Object.keys(g.parcels).length} parcels. You chose.</p>
+        <p class="verdict">
+          {winner ? `${winner.algo} bot` : 'You'} — {scene.pods} pods · {Object.keys(g.parcels).length} parcels
+          {winner?.config ? ` · ${serialize(winner.config)}` : ''}
+        </p>
         <p>
           <b>{coveredPct}%</b> of demand covered ·
           <b>{g.fairPlan}</b> parcels to the FAIR Plan ·
@@ -402,6 +476,12 @@
   .chip { font-size: .76rem; padding: .3rem .6rem; }
   .free { display: flex; gap: .4rem; margin-top: .4rem; }
   .free input { flex: 1; background: #12293a; border: 1px solid #2a4a5c; border-radius: .4rem; color: #e8f0f2; padding: .35rem .6rem; font-size: .8rem; }
+  .modes { display: flex; gap: .4rem; justify-content: center; margin-top: .5rem; }
+  .trainbox { border-top: 1px solid #2a4a5c; margin-top: .6rem; padding-top: .5rem; }
+  .eps { font-size: .74rem; color: #8fb3c0; margin-top: .4rem; }
+  .eps input { background: #12293a; border: 1px solid #2a4a5c; border-radius: .3rem; color: #e8f0f2; padding: .2rem .3rem; }
+  .tprog { font-size: .76rem; color: #ffd97a; font-variant-numeric: tabular-nums; margin-top: .4rem; }
+  .chip.active { background: #2a6f8e; border-color: #4fa3c4; }
 
   footer { padding: .5rem .8rem; display: flex; justify-content: space-between; gap: 1rem; font-size: .75rem; flex-wrap: wrap; }
   .dim { color: #8fb3c0; }
