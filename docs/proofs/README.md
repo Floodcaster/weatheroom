@@ -10,6 +10,9 @@ Playwright (Chromium 131, 390×844 mobile viewport) against
 | `scene-la-v1.png` | Los Angeles | `scene-la-v1.pmtiles` (295 ZCTAs) | Flood-percentage gradient across the basin; lighter patches = hills |
 | `scene-la-3d-v1.png` | Los Angeles 3D | `scene-la-v1.geojson` via deck.gl | deck.gl `GeoJsonLayer` over MapLibre with `flood_pct_a` elevation (0–100 → 0–900 m) |
 | `scene-pajaro-3d-v1.png` | Pajaro 3D | `scene-pajaro-v1.geojson` via deck.gl | Same extrusion layer over the floodplain scene |
+| `game-title.png` | MoraMora title | — | START SHIFT card over the Pajaro stage |
+| `game-binds.png` | Mid-run, day ~22 | — | Bound parcel amber with countdown label, cone ring tightening, ticker warning "in force day 47 · AFTER the water" |
+| `game-report.png` | Report card | — | Coverage %, FAIR Plan count, Ninth Street ledger line, strike list |
 
 Test note: the only console noise was raster-tile `ERR_ABORTED`s
 during `flyTo` scene swaps (in-flight fetches cancelled by `setStyle`),

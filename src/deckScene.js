@@ -1,11 +1,12 @@
-// deck.gl scene layer — GeoJsonLayer extruded by flood_pct_a.
-// Same source data as the flat vector layer; PMTiles stays the packed
-// artifact, GeoJSON is the render-time feature source deck.gl needs.
-import { GeoJsonLayer } from '@deck.gl/layers';
+// deck.gl layers driven by game state — zones recolor by status, the cone
+// is a shrinking scatter disc, bound parcels carry countdown labels, and
+// the water layer ramps in at flood. Called on every state change.
+import { GeoJsonLayer, ScatterplotLayer, TextLayer } from '@deck.gl/layers';
+import { BINDING_WAIT_DAYS } from './rules.js';
 
 const cache = new Map();
 
-function getGeojson(sceneId) {
+export function getGeojson(sceneId) {
   if (!cache.has(sceneId)) {
     cache.set(
       sceneId,
@@ -19,25 +20,107 @@ function getGeojson(sceneId) {
 }
 
 const MAX_ELEVATION_M = 900;
+const KM = 1000;
 
-export async function sceneDeckLayer(sceneId) {
-  const data = await getGeojson(sceneId);
-  return new GeoJsonLayer({
-    id: `zones-3d-${sceneId}`,
-    data,
-    extruded: true,
-    filled: true,
-    stroked: true,
-    wireframe: false,
-    getElevation: (f) => ((f.properties.flood_pct_a ?? 0) / 100) * MAX_ELEVATION_M,
-    getFillColor: (f) => {
-      if (f.properties.sfha) return [61, 155, 209, 190];
-      const p = (f.properties.flood_pct_a ?? 0) / 100;
-      return [22 + p * 60, 48 + p * 110, 63 + p * 130, 170];
-    },
-    getLineColor: [127, 196, 232, 120],
-    getLineWidth: 1,
-    lineWidthUnits: 'pixels',
-    pickable: true,
-  });
+function fillColor(g) {
+  return (f) => {
+    const p = g.parcels[f.properties.zcta];
+    if (!p) return [30, 50, 64, 150];
+    if (g.phase === 'flood' || g.phase === 'done') {
+      if (p.flooded) return [30, 90, 160, 210];           // water
+      if (p.boundDay != null && !p.voided) return [46, 130, 90, 190];
+      return [22, 40, 52, 140];
+    }
+    if (p.voided) return [160, 50, 50, 170];
+    if (p.frozen) return [24, 32, 40, 200];               // moratorium dark
+    if (p.mitigated) return [60, 160, 150, 190];
+    if (p.boundDay != null) return [200, 150, 60, 200];   // ring burning
+    const q = (p.floodPct ?? 0) / 100;
+    return p.sfha ? [61, 155, 209, 185] : [22 + q * 60, 48 + q * 110, 63 + q * 130, 165];
+  };
+}
+
+export function buildLayers(features, g, { pitched = false, waterT = 0 } = {}) {
+  const layers = [
+    new GeoJsonLayer({
+      id: `zones-${g.scene.id}`,
+      data: features,
+      extruded: pitched,
+      filled: true,
+      stroked: true,
+      getElevation: (f) => {
+        const p = g.parcels[f.properties.zcta];
+        return ((p?.floodPct ?? 0) / 100) * MAX_ELEVATION_M;
+      },
+      getFillColor: fillColor(g),
+      getLineColor: (f) => {
+        const p = g.parcels[f.properties.zcta];
+        if (p?.frozen) return [90, 90, 110, 160];
+        if (p?.boundDay != null && !p.voided) return [255, 200, 90, 220];
+        return p?.sfha ? [127, 196, 232, 140] : [90, 120, 150, 110];
+      },
+      getLineWidth: 1.4,
+      lineWidthUnits: 'pixels',
+      pickable: true,
+      updateTriggers: { getFillColor: [g], getLineColor: [g] },
+    }),
+  ];
+
+  if (g.phase === 'play') {
+    layers.push(
+      new ScatterplotLayer({
+        id: 'cone',
+        data: [{ position: g.cone.center, radius: g.cone.radius }],
+        getPosition: (d) => d.position,
+        getRadius: (d) => d.radius * KM,
+        filled: false,
+        getLineColor: [255, 190, 60, 200],
+        stroked: true,
+        getLineWidth: 2,
+        lineWidthUnits: 'pixels',
+        updateTriggers: { getPosition: [g.cone], getRadius: [g.cone] },
+      })
+    );
+
+    const bound = Object.values(g.parcels).filter((p) => p.boundDay != null && !p.voided);
+    if (bound.length) {
+      layers.push(
+        new TextLayer({
+          id: 'rings',
+          data: bound,
+          getPosition: (p) => p.center,
+          getText: (p) => {
+            const left = Math.max(0, p.boundDay + BINDING_WAIT_DAYS - g.day);
+            return left === 0 ? '✓' : `${left}d`;
+          },
+          getSize: 13,
+          getColor: [255, 220, 130, 235],
+          getPixelOffset: [0, -8],
+          fontFamily: 'system-ui',
+          fontWeight: 700,
+          outlineWidth: 3,
+          outlineColor: [10, 20, 30, 220],
+          updateTriggers: { getText: [g.day], getPosition: [g] },
+        })
+      );
+    }
+  }
+
+  if (g.phase === 'flood' || g.phase === 'done') {
+    const flooded = features.filter((f) => g.parcels[f.properties.zcta]?.flooded);
+    layers.push(
+      new GeoJsonLayer({
+        id: 'water',
+        data: flooded,
+        filled: true,
+        stroked: false,
+        extruded: pitched,
+        getElevation: () => MAX_ELEVATION_M * 1.15 * waterT,
+        getFillColor: [40, 140, 220, Math.round(40 + 160 * waterT)],
+        updateTriggers: { getFillColor: [waterT], getElevation: [waterT] },
+      })
+    );
+  }
+
+  return layers;
 }
