@@ -1,0 +1,25 @@
+{
+  "id": "planada",
+  "name": "Planada",
+  "physics": "levee",
+  "event": "Miles Creek overbank, Merced County (Jan 9, 2023 — DR-4683)",
+  "center": [-120.32, 37.29],
+  "zoom": 10.6,
+  "days": 40,
+  "pods": 12,
+  "moratoriumDay": 24,
+  "declareDay": 33,
+  "floodDay": 40,
+  "epicenter": [-120.318, 37.291],
+  "coneR0": 12,
+  "coneR1": 2.5,
+  "tools": ["scan", "bind", "mitigate", "pickup"],
+  "severity": 40778,
+  "sheet": {
+    "forecast": "three AR landfalls stacked — the creek decides which one matters",
+    "surface": "overbank — small watershed, fast water, whole town at once",
+    "hazard": "$40,778 median claim — the most expensive water on the tour"
+  },
+  "challenges": ["ninth"],
+  "householdLabel": "Planada household on Stanford Ave"
+}

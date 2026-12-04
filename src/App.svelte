@@ -218,7 +218,7 @@
       tick(g);
       setRain(g.day / g.scene.floodDay);
       if (g.phase === 'flood') runFlood();
-      refresh();
+      if (g.day % 5 === 0 || g.phase !== 'play') refresh(); // botwatch: cheap repaint
     }, Math.round(DAY_MS * 0.6));
   }
 
