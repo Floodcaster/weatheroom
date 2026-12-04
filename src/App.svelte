@@ -431,8 +431,8 @@
               {#if peek === c.scene.id}<div class="peek">{@render paceNotes(c.scene)}</div>{/if}
             </div>
           {/each}
-          <p class="dim newhint">new on the desk? start with TRACK 1 — it forgives.</p>
         </div>
+        <p class="dim newhint">swipe the tracks → · new on the desk? start with TRACK 1 — it forgives.</p>
         <p class="brief"><b class="pace">{scene.stageNo ? `TRACK ${scene.stageNo} · ` : 'COMMUNITY · '}{scene.name.toUpperCase()}</b><br />{scene.event}</p>
         {#if scene.sheet}
           <div class="sheet">
@@ -617,8 +617,13 @@
   .brief, .verdict, .ledger { font-size: .82rem; color: #b8d4de; line-height: 1.5; }
   .ledger { border-top: 1px solid #2a4a5c; padding-top: .6rem; color: #ffd97a; }
   .pen { color: #ff9a7a; font-size: .76rem; margin: .2rem 0; }
-  .stages { display: flex; flex-direction: column; gap: .4rem; margin: .6rem 0; }
-  .stage-card { display: flex; flex-direction: column; align-items: flex-start; text-align: left; padding: .5rem .7rem; border-radius: .5rem; }
+  .stages { display: flex; flex-direction: row; gap: .5rem; margin: .6rem 0;
+    overflow-x: auto; scroll-snap-type: x mandatory; -webkit-overflow-scrolling: touch;
+    align-items: flex-start; padding-bottom: .3rem;
+    mask-image: linear-gradient(to right, #000 90%, transparent); /* right fade = swipe affordance */ }
+  .stage-card { display: flex; flex-direction: column; align-items: flex-start; text-align: left;
+    padding: .5rem .7rem; border-radius: .5rem; min-width: 74%; max-width: 300px;
+    scroll-snap-align: start; }
   .stage-card.sel { background: #1d4a63; border-color: #4fa3c4; }
   .s-no { font-size: .62rem; letter-spacing: .15em; color: #ffd97a; }
   .s-name { font-weight: 800; font-size: .95rem; }
