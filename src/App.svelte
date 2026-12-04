@@ -9,6 +9,7 @@
   import { getGeojson, buildLayers } from './deckScene.js';
   import { createGame, tick, act } from './game.js';
   import { startAudio, setRain, tickSound, deadSound, breach } from './audio.js';
+  import { loadProfile, createProfile, suggestHandle, postScore, getBoard } from './profile.js';
 
   let mapEl, map, overlay;
   let features = $state(null);
@@ -19,6 +20,16 @@
   let waterT = $state(0);
   let scanned = $state(null);
   let timer = null;
+  let profile = $state(loadProfile());
+  let board = $state(null);
+  let regEmail = $state('');
+  let regHandle = $state(suggestHandle());
+  let regCode = $state(new URLSearchParams(location.search).get('code') || '');
+  let regErr = $state('');
+  let shared = $state('');      // share-copy feedback
+  // Challenge link: ?vs=Handle:61&s=stage
+  const vs = new URLSearchParams(location.search).get('vs')?.split(':');
+  const challenge = vs?.length === 2 ? { handle: vs[0], pct: +vs[1] } : null;
 
   const deadlineDay = $derived(scene.floodDay - BINDING_WAIT_DAYS);
 
@@ -36,6 +47,15 @@
       map.addControl(overlay);
       map.on('click', onMapClick);
       features = (await getGeojson(scene.id)).features;
+      const sParam = new URLSearchParams(location.search).get('s');
+      const target = SCENES.find((s) => s.id === sParam) ?? scene;
+      if (target.id !== scene.id) {
+        scene = target;
+        map.setStyle(sceneStyle(target.id));
+        map.jumpTo({ center: target.center, zoom: target.zoom });
+        features = (await getGeojson(target.id)).features;
+        await loadPack(target.id);
+      }
       g = createGame(scene, { features });
       refresh();
     });
@@ -72,7 +92,13 @@
       waterT = Math.min(1, (performance.now() - t0) / 4500);
       map.easeTo({ bearing: b0 + waterT * 40, duration: 120 }); // news-chopper orbit
       refresh();
-      if (waterT >= 1) { clearInterval(anim); g.phase = 'done'; refresh(); }
+      if (waterT >= 1) {
+        clearInterval(anim); g.phase = 'done'; refresh();
+        if (profile) {
+          g.coveredPct = coveredPct;
+          postScore(profile, scene.id, g).then(() => getBoard(scene.id)).then((b) => (board = b));
+        }
+      }
     }, 50);
   }
 
@@ -103,8 +129,47 @@
 
   function newGame() {
     g = createGame(scene, { features });
-    tool = 'bind'; scanned = null; waterT = 0;
+    tool = 'bind'; scanned = null; waterT = 0; board = null;
     refresh();
+  }
+
+  async function register() {
+    regErr = '';
+    try {
+      profile = await createProfile(regEmail.trim(), regHandle.trim(), regCode.trim());
+      profile.code = regCode.trim().toUpperCase();
+      localStorage.setItem('mm_profile', JSON.stringify(profile));
+      g.coveredPct = coveredPct;
+      await postScore(profile, scene.id, g);
+      board = await getBoard(scene.id);
+    } catch (e) { regErr = e.message; }
+  }
+
+  let voted = $state(false);
+  let freeText = $state('');
+  async function vote(pick) {
+    try {
+      await fetch('/api/suggest', { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ pick, handle: profile?.handle }) });
+      voted = pick;
+    } catch {}
+  }
+  async function sendFree() {
+    if (!freeText.trim()) return;
+    try {
+      await fetch('/api/suggest', { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ free: freeText.trim(), handle: profile?.handle }) });
+      voted = 'free'; freeText = '';
+    } catch {}
+  }
+
+  async function challenge_a_friend() {
+    const who = profile?.handle ?? 'a friend';
+    const code = profile?.code ? `&code=${profile.code}` : '';
+    const link = `${location.origin}/?s=${scene.id}${code}&vs=${who}:${coveredPct}`;
+    const text = `MORAMORA — ${who} covered ${coveredPct}% of demand in ${scene.name}. Beat it: ${link}`;
+    try { await navigator.clipboard.writeText(text); shared = 'link copied'; }
+    catch { shared = link; }
   }
 
   function toggle3d() {
@@ -166,7 +231,7 @@
       {#each scene.tools as t}
         <button class:active={tool === t} onclick={() => (tool = t)} title={TOOL_HINT[t]}>{TOOL_LABEL[t]}</button>
       {/each}
-      <span class="hint">{TOOL_HINT[tool]}</span>
+      <span class="hint">{g.day < 4 ? 'tap a parcel — SCAN before you BIND' : TOOL_HINT[tool]}</span>
     </div>
   {/if}
 
@@ -183,12 +248,25 @@
     <div class="overlay">
       <div class="card">
         <h2>MORAMORA</h2>
-        <p class="tag">Coverage binds in 30 days.<br />The river doesn't.</p>
-        <p class="brief">
-          STAGE {scene.stageNo} · {scene.name} · {FLOOD_PHYSICS[scene.physics].label}<br />
-          {scene.days} days of water coming. {scene.pods} pods.
-          {scene.event}
-        </p>
+        {#if challenge}
+          <p class="chall">{challenge.handle} covered {challenge.pct}% of {scene.name}.<br /><b>Beat it.</b></p>
+        {:else}
+          <p class="tag">Coverage binds in 30 days.<br />The river doesn't.</p>
+        {/if}
+        {#if profile}
+          <p class="welcome">welcome back, <b>{profile.handle}</b></p>
+        {/if}
+        <div class="stages">
+          {#each SCENES as s}
+            <button class="stage-card" class:sel={scene.id === s.id} onclick={() => pickStage(s)}>
+              <span class="s-no">STAGE {s.stageNo}</span>
+              <span class="s-name">{s.name}</span>
+              <span class="s-phys">{FLOOD_PHYSICS[s.physics].label} · {s.days}d · {s.pods} pods</span>
+              <span class="s-tools">{s.tools.map((t) => TOOL_LABEL[t]).join(' · ')}</span>
+            </button>
+          {/each}
+        </div>
+        <p class="brief">{scene.event}</p>
         <button class="go" onclick={startShift}>START SHIFT</button>
       </div>
     </div>
@@ -219,8 +297,47 @@
           </p>
         {/if}
         {#each g.penalties as pen}<p class="pen">⚠ {pen}</p>{/each}
-        <p class="tag">Coverage binds in 30 days. The river doesn't.</p>
-        <button class="go" onclick={newGame}>PLAY AGAIN</button>
+        {#if board?.length}
+          <div class="board">
+            <p class="b-head">TODAY'S BOARD — {scene.name.toUpperCase()}</p>
+            {#each board as row, i}
+              <div class="b-row" class:me={row.handle === profile?.handle}>
+                <span>#{i + 1} {row.handle}</span><span>{row.coveredPct}%</span>
+              </div>
+            {/each}
+          </div>
+        {/if}
+        {#if !profile}
+          <div class="reg">
+            <p class="b-head">PUT IT ON THE BOARD</p>
+            <input bind:value={regEmail} type="email" placeholder="email — the daily storm list" />
+            <input bind:value={regHandle} placeholder="callsign" maxlength="18" />
+            <input bind:value={regCode} placeholder="invite code" />
+            {#if regErr}<p class="pen">⚠ {regErr}</p>{/if}
+            <button class="go" onclick={register}>REGISTER & POST</button>
+          </div>
+        {/if}
+        <div class="suggest">
+          <p class="b-head">NEXT STORM? — vote for the next stage</p>
+          {#if voted}
+            <p class="dim">vote logged{voted === 'free' ? ' — noted' : ''}</p>
+          {:else}
+            <div class="chips">
+              {#each ['planada', 'tulare-lake', 'corcoran'] as pick}
+                <button class="chip" onclick={() => vote(pick)}>{pick}</button>
+              {/each}
+            </div>
+            <div class="free">
+              <input bind:value={freeText} placeholder="or name a place…" maxlength="140" />
+              <button class="chip" onclick={sendFree}>→</button>
+            </div>
+          {/if}
+        </div>
+        <div class="cta">
+          <button class="go" onclick={challenge_a_friend}>CHALLENGE A FRIEND</button>
+          <button class="go" onclick={newGame}>PLAY AGAIN</button>
+        </div>
+        {#if shared}<p class="dim">{shared}</p>{/if}
       </div>
     </div>
   {/if}
@@ -264,7 +381,27 @@
   .brief, .verdict, .ledger { font-size: .82rem; color: #b8d4de; line-height: 1.5; }
   .ledger { border-top: 1px solid #2a4a5c; padding-top: .6rem; color: #ffd97a; }
   .pen { color: #ff9a7a; font-size: .76rem; margin: .2rem 0; }
+  .stages { display: flex; flex-direction: column; gap: .4rem; margin: .6rem 0; }
+  .stage-card { display: flex; flex-direction: column; align-items: flex-start; text-align: left; padding: .5rem .7rem; border-radius: .5rem; }
+  .stage-card.sel { background: #1d4a63; border-color: #4fa3c4; }
+  .s-no { font-size: .62rem; letter-spacing: .15em; color: #ffd97a; }
+  .s-name { font-weight: 800; font-size: .95rem; }
+  .s-phys, .s-tools { font-size: .68rem; color: #8fb3c0; }
   .go { background: #2a6f8e; border-color: #4fa3c4; font-weight: 800; letter-spacing: .12em; padding: .6rem 1.4rem; margin-top: .6rem; }
+  .chall { color: #ffd97a; font-size: .92rem; line-height: 1.45; }
+  .welcome { font-size: .76rem; color: #8fb3c0; margin: 0; }
+  .board { border-top: 1px solid #2a4a5c; margin-top: .6rem; padding-top: .4rem; text-align: left; }
+  .b-head { font-size: .66rem; letter-spacing: .14em; color: #8fb3c0; margin: .3rem 0; }
+  .b-row { display: flex; justify-content: space-between; font-size: .8rem; font-variant-numeric: tabular-nums; padding: .1rem 0; }
+  .b-row.me { color: #ffd97a; font-weight: 800; }
+  .reg { border-top: 1px solid #2a4a5c; margin-top: .6rem; padding-top: .4rem; display: flex; flex-direction: column; gap: .4rem; }
+  .reg input { background: #12293a; border: 1px solid #2a4a5c; border-radius: .4rem; color: #e8f0f2; padding: .45rem .6rem; font-size: .85rem; }
+  .cta { display: flex; gap: .5rem; justify-content: center; flex-wrap: wrap; }
+  .suggest { border-top: 1px solid #2a4a5c; margin-top: .6rem; padding-top: .4rem; }
+  .chips { display: flex; gap: .4rem; justify-content: center; flex-wrap: wrap; }
+  .chip { font-size: .76rem; padding: .3rem .6rem; }
+  .free { display: flex; gap: .4rem; margin-top: .4rem; }
+  .free input { flex: 1; background: #12293a; border: 1px solid #2a4a5c; border-radius: .4rem; color: #e8f0f2; padding: .35rem .6rem; font-size: .8rem; }
 
   footer { padding: .5rem .8rem; display: flex; justify-content: space-between; gap: 1rem; font-size: .75rem; flex-wrap: wrap; }
   .dim { color: #8fb3c0; }
