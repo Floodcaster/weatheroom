@@ -69,7 +69,7 @@ export function sceneStyle(sceneId, warroom = false) {
               100, '#4fa3c4',
             ],
           ],
-          'fill-opacity': 0.55,
+          'fill-opacity': warroom ? 0.3 : 0.55,
         },
       },
       {

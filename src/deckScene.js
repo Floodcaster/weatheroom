@@ -133,7 +133,45 @@ export function buildLayers(features, g, { pitched = false, waterT = 0, leveeTri
 
   if (g.phase === 'flood' || g.phase === 'done') {
     const flooded = features.filter((f) => g.parcels[f.properties.zcta]?.flooded);
+    const [ex, ey] = g.scene.epicenter ?? g.cone.center;
+    // Wave front: each parcel's water lags by distance from the breach point —
+    // the flood visibly travels outward instead of all parcels popping at once.
+    let maxD = 1;
+    for (const f of flooded) {
+      const c = g.parcels[f.properties.zcta]?.center;
+      if (c) maxD = Math.max(maxD, Math.hypot(c[0] - ex, c[1] - ey));
+    }
+    const wave = (f) => {
+      const c = g.parcels[f.properties.zcta]?.center;
+      if (!c) return waterT;
+      const d = Math.hypot(c[0] - ex, c[1] - ey) / maxD;
+      return Math.max(0, Math.min(1, (waterT * 1.7 - d) / 0.7));
+    };
     layers.push(
+      new ScatterplotLayer({ // breach point — the wound in the defense line
+        id: 'breachpt',
+        data: [{ position: [ex, ey] }],
+        getPosition: (d) => d.position,
+        getRadius: 420,
+        filled: true,
+        getFillColor: [255, 60, 60, 230],
+        stroked: true,
+        getLineColor: [255, 180, 120, 220],
+        getLineWidth: 2,
+        lineWidthUnits: 'pixels',
+      }),
+      new ScatterplotLayer({ // expanding shockwave — rides waterT once
+        id: 'shock',
+        data: [{ position: [ex, ey] }],
+        getPosition: (d) => d.position,
+        getRadius: () => 500 + waterT * 14000,
+        filled: false,
+        stroked: true,
+        getLineColor: [255, 90, 90, Math.round(200 * (1 - waterT))],
+        getLineWidth: 3,
+        lineWidthUnits: 'pixels',
+        updateTriggers: { getRadius: [waterT], getLineColor: [waterT] },
+      }),
       new GeoJsonLayer({
         id: 'water',
         data: flooded,
@@ -142,10 +180,10 @@ export function buildLayers(features, g, { pitched = false, waterT = 0, leveeTri
         extruded: pitched,
         // Per-parcel water depth ∝ flood exposure — the surge isn't flat.
         getElevation: (f) =>
-          (0.25 + 0.75 * ((g.parcels[f.properties.zcta]?.floodPct ?? 0) / 100)) * MAX_ELEVATION_M * 1.15 * waterT,
+          (0.25 + 0.75 * ((g.parcels[f.properties.zcta]?.floodPct ?? 0) / 100)) * MAX_ELEVATION_M * 1.15 * wave(f),
         getFillColor: (f) => {
           const d = (g.parcels[f.properties.zcta]?.floodPct ?? 0) / 100;
-          return [40, 120 + Math.round(60 * (1 - d)), 220, Math.round(40 + 160 * waterT)];
+          return [40, 120 + Math.round(60 * (1 - d)), 220, Math.round(40 + 160 * wave(f))];
         },
         updateTriggers: { getFillColor: [waterT], getElevation: [waterT] },
         transitions: { getElevation: 900, getFillColor: 900 }, // water rises, not pops

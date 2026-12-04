@@ -125,14 +125,18 @@
     clearInterval(timer);
     breach();
     setRain(0);
+    if (!warroom) toggleWarroom(); // breach cam — satellite theater for the money shot
+    const ep = scene.epicenter ?? g.cone.center;
+    map.easeTo({ center: ep, zoom: Math.max(scene.zoom, 12.3), pitch: 62, duration: 1900 }); // dive on the breach
     const t0 = performance.now();
     const b0 = map.getBearing();
     const anim = setInterval(() => {
-      waterT = Math.min(1, (performance.now() - t0) / 4500);
-      map.easeTo({ bearing: b0 + waterT * 40, pitch: 10 + waterT * 40, duration: 120 }); // orbit + tilt → water columns
+      waterT = Math.min(1, (performance.now() - t0) / 5200);
+      map.easeTo({ bearing: b0 + waterT * 45, duration: 120 }); // slow orbit while the wave spreads
       refresh();
       if (waterT >= 1) {
         clearInterval(anim); g.phase = 'done'; refresh();
+        map.easeTo({ center: scene.center, zoom: scene.zoom, pitch: 38, duration: 2200 }); // pull back — whole footprint
         if (profile) {
           g.coveredPct = coveredPct;
           postScore(profile, scene.id, g, winner?.algo || 'HAND').then(() => getBoard(scene.id)).then((b) => (board = b));
@@ -325,6 +329,15 @@
   {/if}
 
   <div class="map" bind:this={mapEl}></div>
+
+  {#if g && g.phase === 'flood'}
+    <div class="cine cine-top"></div>
+    <div class="cine cine-bot"></div>
+    <div class="breachbanner">
+      ⚠ BREACH DAY — {scene.name.toUpperCase()}
+      <span class="claimtick">claims ${((g.claims || 0) * waterT).toLocaleString('en-US', { maximumFractionDigits: 0 })}</span>
+    </div>
+  {/if}
 
   {#if g && g.phase === 'play'}
     <Telemetry {g} {hist} {scene} />
@@ -677,6 +690,14 @@
   .newhint { font-size: .68rem; margin-top: .5rem; }
   .stage-card { position: relative; padding-right: 6.4rem; }
   .stage-card .peek { margin-right: -5.7rem; }
+  .cine { position: fixed; left: 0; right: 0; height: 5.5vh; background: #000; z-index: 40; }
+  .cine-top { top: 0; }
+  .cine-bot { bottom: 0; }
+  .breachbanner { position: fixed; top: 7vh; left: 0; right: 0; z-index: 41; text-align: center;
+    color: #ff6a5e; font-weight: 800; letter-spacing: .22em; font-size: .95rem;
+    text-shadow: 0 2px 10px #000, 0 0 24px rgba(255,60,50,.6); }
+  .breachbanner .claimtick { display: block; margin-top: .3rem; color: #ffd97a; letter-spacing: .1em;
+    font-size: .8rem; font-variant-numeric: tabular-nums; }
   .t-thumb { position: absolute; right: .6rem; top: .6rem; width: 88px; opacity: .9; }
   .t-thumb path { fill: rgba(61, 128, 160, .35); stroke: rgba(127, 196, 232, .6); stroke-width: .4; }
   .t-thumb path.sfha { fill: rgba(61, 155, 209, .5); stroke: rgba(160, 220, 245, .75); }
