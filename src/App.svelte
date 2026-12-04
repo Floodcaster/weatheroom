@@ -6,6 +6,7 @@
   import { SCENES, FLOOD_PHYSICS, BINDING_WAIT_DAYS, DAY_MS, CHALLENGES } from './rules.js';
   import { sceneStyle } from './sceneStyle.js';
   import { loadPack, loadRegistry, loadSceneManifest } from './packLoader.js';
+  import { THUMBS } from './thumbs.js';
   import { getGeojson, buildLayers } from './deckScene.js';
   import { createGame, tick, act, evalMedals } from './game.js';
   import { startAudio, setRain, tickSound, deadSound, breach } from './audio.js';
@@ -38,6 +39,7 @@
   let tuned = $state(sharedBot ? { ...sharedBot } : null); // TUNE IT scratch copy
   let community = $state([]); // [{id, author, teaches, scene}] community packs
   let share = $state(100);      // market-share: % of homes in your book
+  let peek = $state(null);      // track id with pace-notes expanded
 
   // RL trainer state
   let mode = $state('manual');        // manual | train | botwatch
@@ -271,7 +273,7 @@
   {#if g && g.phase !== 'title'}
     <div class="hud">
       <div class="hud-row">
-        <span class="stage">STAGE {scene.stageNo} · {scene.name.toUpperCase()}</span>
+        <span class="stage">TRACK {scene.stageNo} · {scene.name.toUpperCase()}</span>
         <span class="day">DAY {g.day}/{scene.days}</span>
         <span class="res">PODS {g.pods} · ⚡{g.battery}</span>
         {#if g.share < 100}<span class="res book">BOOK {g.share}%</span>{/if}
@@ -346,32 +348,65 @@
         {#if profile}
           <p class="welcome">welcome back, <b>{profile.handle}</b></p>
         {/if}
+        {#snippet paceNotes(s)}
+          {#if s.sheet}
+            <p><b>forecast</b> — {s.sheet.forecast}</p>
+            <p><b>surface</b> — {s.sheet.surface}</p>
+            <p><b>hazard</b> — {s.sheet.hazard}</p>
+          {/if}
+          {#if s.severity}<p><b>severity</b> — ${s.severity.toLocaleString()} median claim</p>{/if}
+        {/snippet}
         <div class="stages">
           {#each SCENES as s}
-            <button class="stage-card" class:sel={scene.id === s.id} onclick={() => pickStage(s)}>
-              <span class="s-no">STAGE {s.stageNo}</span>
+            <div class="stage-card" class:sel={scene.id === s.id} role="button" tabindex="0"
+                 onclick={() => pickStage(s)} onkeydown={(e) => e.key === 'Enter' && pickStage(s)}>
+              <span class="s-no">TRACK {s.stageNo}
+                {#if s.tier}<span class={`tier t-${s.tier.toLowerCase()}`}>{s.tier}</span>{/if}
+                <span class="info" onclick={(e) => { e.stopPropagation(); peek = peek === s.id ? null : s.id; }}>ⓘ</span>
+              </span>
               <span class="s-name">{s.name}</span>
               <span class="s-phys">{FLOOD_PHYSICS[s.physics].label} · {s.days}d · {s.pods} pods</span>
               <span class="s-tools">{s.tools.map((t) => TOOL_LABEL[t]).join(' · ')}</span>
-            </button>
+              {#if s.whofor}<span class="s-who">{s.whofor}</span>{/if}
+              {#if THUMBS[s.id]}
+                <svg class="t-thumb" viewBox={`0 0 ${THUMBS[s.id].w} ${THUMBS[s.id].h}`}>
+                  {#each THUMBS[s.id].paths as d, i}
+                    <path {d} class={THUMBS[s.id].sfha[i] ? 'sfha' : ''} />
+                  {/each}
+                </svg>
+              {/if}
+              {#if peek === s.id}<div class="peek">{@render paceNotes(s)}</div>{/if}
+            </div>
           {/each}
           {#each community as c}
-            <button class="stage-card" class:sel={scene.id === c.scene.id} onclick={() => pickStage(c.scene)}>
-              <span class="s-no">COMMUNITY{c.author ? ` · by ${c.author}` : ''}</span>
+            <div class="stage-card" class:sel={scene.id === c.scene.id} role="button" tabindex="0"
+                 onclick={() => pickStage(c.scene)} onkeydown={(e) => e.key === 'Enter' && pickStage(c.scene)}>
+              <span class="s-no">COMMUNITY{c.author ? ` · by ${c.author}` : ''}
+                {#if c.scene.tier}<span class={`tier t-${c.scene.tier.toLowerCase()}`}>{c.scene.tier}</span>{/if}
+                <span class="info" onclick={(e) => { e.stopPropagation(); peek = peek === c.scene.id ? null : c.scene.id; }}>ⓘ</span>
+              </span>
               <span class="s-name">{c.scene.name}</span>
               <span class="s-phys">{FLOOD_PHYSICS[c.scene.physics]?.label ?? c.scene.physics} · {c.scene.days}d · {c.scene.pods} pods</span>
               <span class="s-tools">{(c.scene.tools || []).map((t) => TOOL_LABEL[t]).join(' · ')}</span>
               {#if c.teaches}<span class="s-teach">teaches: {c.teaches}</span>{/if}
-            </button>
+              {#if c.scene.whofor}<span class="s-who">{c.scene.whofor}</span>{/if}
+              {#if c.scene.thumb}
+                <svg class="t-thumb" viewBox={`0 0 ${c.scene.thumb.w} ${c.scene.thumb.h}`}>
+                  {#each c.scene.thumb.paths as d, i}
+                    <path {d} class={c.scene.thumb.sfha[i] ? 'sfha' : ''} />
+                  {/each}
+                </svg>
+              {/if}
+              {#if peek === c.scene.id}<div class="peek">{@render paceNotes(c.scene)}</div>{/if}
+            </div>
           {/each}
+          <p class="dim newhint">new on the desk? start with TRACK 1 — it forgives.</p>
         </div>
-        <p class="brief">{scene.event}</p>
+        <p class="brief"><b class="pace">{scene.stageNo ? `TRACK ${scene.stageNo} · ` : 'COMMUNITY · '}{scene.name.toUpperCase()}</b><br />{scene.event}</p>
         {#if scene.sheet}
           <div class="sheet">
-            <p><b>forecast</b> — {scene.sheet.forecast}</p>
-            <p><b>surface</b> — {scene.sheet.surface}</p>
-            <p><b>hazard</b> — {scene.sheet.hazard}</p>
-            {#if scene.severity}<p><b>severity</b> — ${scene.severity.toLocaleString()} median claim</p>{/if}
+            <p class="pace">PACE NOTES — {scene.name.toUpperCase()}</p>
+            {@render paceNotes(scene)}
             <div class="chips">
               {#each scene.challenges ?? [] as c}
                 <span class="chip medal">★ {CHALLENGES[c].label} — {CHALLENGES[c].desc}</span>
@@ -487,7 +522,7 @@
           </div>
         {/if}
         <div class="suggest">
-          <p class="b-head">NEXT STORM? — vote for the next stage</p>
+          <p class="b-head">NEXT STORM? — vote for the next track</p>
           {#if voted}
             <p class="dim">vote logged{voted === 'free' ? ' — noted' : ''}</p>
           {:else}
@@ -583,6 +618,7 @@
   .pnl .neg, .neg { color: #ff9a7a; }
   .algo { font-style: normal; font-size: .68rem; color: #ffd97a; border: 1px solid #4a5a3c; border-radius: .3rem; padding: 0 .3rem; margin-left: .2rem; }
   .sheet { text-align: left; font-size: .72rem; color: #8fb3c0; border-top: 1px solid #2a4a5c; margin-top: .5rem; padding-top: .4rem; }
+  .sheet .pace { font-size: .62rem; letter-spacing: .15em; color: #ffd97a; margin-bottom: .3rem; }
   .sheet p { margin: .15rem 0; }
   .sheet b { color: #ffd97a; font-weight: 600; }
   .chip.medal { border: 1px solid #4a5a3c; color: #b8d08a; border-radius: .3rem; font-size: .68rem; }
@@ -591,6 +627,22 @@
   .sharebox { display: flex; gap: .35rem; align-items: center; flex-wrap: wrap; margin: .5rem 0; }
   .res.book { color: #ffd97a; font-weight: 700; }
   .s-teach { font-size: .68rem; color: #b8d08a; font-style: italic; }
+  .s-who { font-size: .68rem; color: #9fc6d5; }
+  .tier { font-size: .58rem; letter-spacing: .08em; border-radius: .25rem; padding: 0 .3rem; margin-left: .35rem; }
+  .t-novice { color: #7ec97e; border: 1px solid #3c5a3c; }
+  .t-intermediate { color: #ffd97a; border: 1px solid #5a4a2c; }
+  .t-exam { color: #ff9a7a; border: 1px solid #5a342c; }
+  .info { float: right; color: #6f93a2; cursor: pointer; font-size: .8rem; padding: 0 .2rem; }
+  .info:hover { color: #ffd97a; }
+  .peek { margin-top: .4rem; padding-top: .3rem; border-top: 1px dashed #2a4a5c; font-size: .68rem; color: #8fb3c0; }
+  .peek p { margin: .12rem 0; }
+  .peek b { color: #ffd97a; }
+  .newhint { font-size: .68rem; margin-top: .5rem; }
+  .stage-card { position: relative; padding-right: 6.4rem; }
+  .stage-card .peek { margin-right: -5.7rem; }
+  .t-thumb { position: absolute; right: .6rem; top: .6rem; width: 88px; opacity: .9; }
+  .t-thumb path { fill: rgba(61, 128, 160, .35); stroke: rgba(127, 196, 232, .6); stroke-width: .4; }
+  .t-thumb path.sfha { fill: rgba(61, 155, 209, .5); stroke: rgba(160, 220, 245, .75); }
 
   footer { padding: .5rem .8rem; display: flex; justify-content: space-between; gap: 1rem; font-size: .75rem; flex-wrap: wrap; }
   .dim { color: #8fb3c0; }

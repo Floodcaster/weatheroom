@@ -2,3 +2,7 @@ name = "weatheroom"
 pages_build_output_dir = "dist"
 compatibility_date = "2026-11-01"
 compatibility_flags = ["nodejs_compat"]
+
+[[kv_namespaces]]
+binding = "PLAYERS"
+id = "5c3cced956ea4221ab087a9c0ab88486"
