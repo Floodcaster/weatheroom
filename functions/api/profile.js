@@ -27,7 +27,8 @@ export async function onRequestPost({ request, env }) {
   await env.PLAYERS.put(ck, JSON.stringify(c));
 
   const playerId = crypto.randomUUID().slice(0, 12);
-  await env.PLAYERS.put(`profile:${playerId}`, JSON.stringify({ email: email.toLowerCase(), handle: clean, code: ck.slice(5), created: Date.now() }));
+  const confirmToken = crypto.randomUUID();
+  await env.PLAYERS.put(`profile:${playerId}`, JSON.stringify({ email: email.toLowerCase(), handle: clean, code: ck.slice(5), verified: false, confirmToken, created: Date.now() }));
   await env.PLAYERS.put(key, playerId);
   return json({ playerId, handle: clean });
 }
