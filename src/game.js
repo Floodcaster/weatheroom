@@ -52,22 +52,44 @@ export function dailySeed(sceneId) {
   return hashStr(`${sceneId}:${d}`);
 }
 
-export function createGame(scene, geojson, seed = dailySeed(scene.id)) {
+// Portfolio constraint: a carrier only acts on its own book.
+export function inBook(g, p) { return !g.book || g.book.has(p.zcta); }
+
+export function createGame(scene, geojson, seed = dailySeed(scene.id), share = 100) {
   const rng = mulberry32(seed);
   const parcels = {};
-  let totalDemand = 0;
+  let totalHomes = 0;
   for (const f of geojson.features) {
     const p = f.properties;
     const c = centroid(f.geometry);
     const area = areaKm2(f.geometry);
-    const demand = Math.max(1, Math.round(area * (p.sfha ? 8 : 4))); // exposure weight (homes-ish)
+    // Real exposure: ACS B25001 housing units when baked into the pack,
+    // else the legacy area-weighted estimate.
+    const demand = Math.max(1, Math.round(p.homes ?? area * (p.sfha ? 8 : 4)));
     parcels[p.zcta] = {
       zcta: p.zcta, county: p.county, sfha: !!p.sfha,
       floodPct: p.flood_pct_a ?? 0, center: c, area, demand,
+      sev: p.sev > 0 ? p.sev : 0,
       scanned: false, frozen: false, boundDay: null, mitigated: false,
       voided: false, flooded: false, floodRoll: rng(),
     };
-    totalDemand += demand;
+    totalHomes += demand;
+  }
+
+  // Market-share book: seeded fixed order, take parcels until the home
+  // target is met — share=10's book is a subset of share=20's.
+  let book = null, bookHomes = totalHomes, totalDemand = totalHomes;
+  if (share < 100) {
+    const target = (share / 100) * totalHomes;
+    const brng = mulberry32(seed ^ 0x9e3779b9);
+    const order = Object.values(parcels).map((p) => [brng(), p]).sort((a, b) => a[0] - b[0]);
+    book = new Set();
+    bookHomes = 0;
+    for (const [, p] of order) {
+      if (bookHomes >= target) break;
+      book.add(p.zcta); bookHomes += p.demand;
+    }
+    totalDemand = bookHomes;
   }
 
   // Seeded wobble path: cone center starts offset from epicenter, converges
@@ -91,6 +113,7 @@ export function createGame(scene, geojson, seed = dailySeed(scene.id)) {
     scene, seed, phase: 'title', day: 0,
     pods: scene.pods, battery: BATTERY_PER_DAY,
     parcels, totalDemand, householdZcta: household.zcta,
+    book, bookHomes, totalHomes, share,
     coneStart, cone: { center: coneStart.slice(), radius: scene.coneR0 },
     jitters,
     shield: false, moratoriumOn: false,
@@ -161,6 +184,7 @@ export function act(g, tool, zcta) {
     return { ok: true, parcel: p, matures };
   }
   if (tool === 'bind') {
+    if (!inBook(g, p)) { say(g, `${p.zcta} outside your book`); return { ok: false }; }
     g.battery -= 1;
     if (p.frozen) {
       p.voided = true; g.penalties.push(`voided bind ${p.zcta} (moratorium)`); g.fines += FINE_PER_STRIKE;
@@ -175,6 +199,7 @@ export function act(g, tool, zcta) {
     return { ok: true };
   }
   if (tool === 'mitigate') {
+    if (!inBook(g, p)) { say(g, `${p.zcta} outside your book`); return { ok: false }; }
     if (p.mitigated || g.pods <= 0) { say(g, g.pods <= 0 ? 'no pods left' : 'already mitigated'); return { ok: false }; }
     g.battery -= 1; g.pods -= 1; p.mitigated = true;
     say(g, `mitigation on ${p.zcta} — loss cut, CRS credit`);
@@ -219,9 +244,10 @@ function resolveFlood(g) {
     if (inForce) {
       covered += p.demand;
       g.coveredParcels.push({ zcta: p.zcta, sfha: p.sfha });
-      // Median county claim × demand weight; mitigation earns the CRS credit.
-      g.claims += s.severity * p.demand * (p.mitigated ? 1 - MITIGATION_CREDIT : 1);
-    } else if (!p.mitigated) {
+      // ZCTA mean paid loss (NFIP) × homes covered; county median as
+      // fallback, mitigation earns the CRS credit.
+      g.claims += (p.sev || s.severity) * p.demand * (p.mitigated ? 1 - MITIGATION_CREDIT : 1);
+    } else if (!p.mitigated && inBook(g, p)) {
       g.fairPlan += 1;
     }
   }

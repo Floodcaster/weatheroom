@@ -63,6 +63,7 @@ export const SCENES = [
       hazard: 'no shield this stage · moratorium slams day 16',
     },
     challenges: ['contrarian'],
+    lesson: 'the AR does not read your flood map — Zone X took losses the SFHA layer painted safe',
     householdLabel: 'Sepulveda Basin block',
   },
   {
@@ -89,6 +90,7 @@ export const SCENES = [
       hazard: 'double jeopardy: moratorium day 44 · §675.1 shield day 52',
     },
     challenges: ['cleanbook'],
+    lesson: 'moratorium and shield can land in the same week — the law moves faster than your book',
     householdLabel: 'Mission Creek rowhouse',
   },
   {
@@ -115,6 +117,7 @@ export const SCENES = [
       hazard: 'shortest fuse on the tour: 15 effective bind days',
     },
     challenges: ['ninth'],
+    lesson: 'you cannot bind after the storm is named — §61.11(d) is the whole game',
     householdLabel: 'Ninth Street household',
   },
 ];

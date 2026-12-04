@@ -13,6 +13,7 @@
   import { train, ALGOS } from './rl/train.js';
   import { encodeState, stepAction } from './rl/adapter.js';
   import { botChoose, serialize, parseBot, cfgName } from './bot.js';
+  import Telemetry from './telemetry.svelte';
 
   let mapEl, map, overlay;
   let features = $state(null);
@@ -36,6 +37,7 @@
   const sharedBot = parseBot(new URLSearchParams(location.search).get('bot'));
   let tuned = $state(sharedBot ? { ...sharedBot } : null); // TUNE IT scratch copy
   let community = $state([]); // [{id, author, teaches, scene}] community packs
+  let share = $state(100);      // market-share: % of homes in your book
 
   // RL trainer state
   let mode = $state('manual');        // manual | train | botwatch
@@ -44,6 +46,7 @@
   let tprog = $state(null);
   let winner = $state(null);
   let botCfg = $state(null);
+  let hist = $state([]); // telemetry samples [{day, premiums}]
 
   const deadlineDay = $derived(scene.floodDay - BINDING_WAIT_DAYS);
 
@@ -77,7 +80,7 @@
         map.jumpTo({ center: target.center, zoom: target.zoom });
         features = (await getGeojson(target.id)).features;
       }
-      g = createGame(scene, { features });
+      g = createGame(scene, { features }, undefined, share);
       refresh();
     });
     return () => { clearInterval(timer); map?.remove(); };
@@ -97,6 +100,7 @@
     timer = setInterval(() => {
       if (g.phase !== 'play') return;
       tick(g);
+      hist = [...hist, { day: g.day, premiums: g.premiums }];
       setRain(g.day / g.scene.floodDay);
       if (g.phase === 'flood') runFlood();
       refresh();
@@ -111,7 +115,7 @@
     const b0 = map.getBearing();
     const anim = setInterval(() => {
       waterT = Math.min(1, (performance.now() - t0) / 4500);
-      map.easeTo({ bearing: b0 + waterT * 40, duration: 120 }); // news-chopper orbit
+      map.easeTo({ bearing: b0 + waterT * 40, pitch: 10 + waterT * 40, duration: 120 }); // orbit + tilt → water columns
       refresh();
       if (waterT >= 1) {
         clearInterval(anim); g.phase = 'done'; refresh();
@@ -139,18 +143,18 @@
   async function pickStage(s) {
     scene = s;
     clearInterval(timer);
-    scanned = null; waterT = 0;
+    scanned = null; waterT = 0; hist = []; winner = null;
     await loadPack(s.id);
     features = (await getGeojson(s.id)).features;
-    g = createGame(s, { features });
+    g = createGame(s, { features }, undefined, share);
     map?.setStyle(sceneStyle(s.id));
     map?.flyTo({ center: s.center, zoom: s.zoom, pitch: pitched ? 55 : 0 });
     refresh();
   }
 
   function newGame() {
-    g = createGame(scene, { features });
-    tool = 'bind'; scanned = null; waterT = 0; board = null;
+    g = createGame(scene, { features }, undefined, share);
+    tool = 'bind'; scanned = null; waterT = 0; board = null; hist = []; winner = null;
     refresh();
   }
 
@@ -186,7 +190,7 @@
 
   async function startTraining() {
     tprog = { ep: 0, gen: 0, of: trainAlgo === 'cem' ? 8 : trainEps, best: null };
-    winner = await train(trainAlgo, scene, { features }, trainEps, (p) => (tprog = p));
+    winner = await train(trainAlgo, scene, { features }, trainEps, (p) => (tprog = p), share);
     if (winner.kind === 'config') botCfg = winner.config;
   }
 
@@ -197,8 +201,9 @@
 
   function runWinner() {
     mode = 'botwatch';
-    g = createGame(scene, { features });
+    g = createGame(scene, { features }, undefined, share);
     g.phase = 'play';
+    hist = [];
     refresh();
     clearInterval(timer);
     timer = setInterval(() => {
@@ -216,6 +221,7 @@
         }
       }
       tick(g);
+      if (g.day % 3 === 0) hist = [...hist, { day: g.day, premiums: g.premiums }];
       setRain(g.day / g.scene.floodDay);
       if (g.phase === 'flood') runFlood();
       if (g.day % 5 === 0 || g.phase !== 'play') refresh(); // botwatch: cheap repaint
@@ -268,6 +274,7 @@
         <span class="stage">STAGE {scene.stageNo} · {scene.name.toUpperCase()}</span>
         <span class="day">DAY {g.day}/{scene.days}</span>
         <span class="res">PODS {g.pods} · ⚡{g.battery}</span>
+        {#if g.share < 100}<span class="res book">BOOK {g.share}%</span>{/if}
       </div>
       <div class="ribbon">
         <div class="fill" style="width:{(g.day / scene.days) * 100}%"></div>
@@ -287,6 +294,7 @@
   <div class="map" bind:this={mapEl}></div>
 
   {#if g && g.phase === 'play'}
+    <Telemetry {g} {hist} {scene} />
     <div class="belt">
       {#each scene.tools as t}
         <button class:active={tool === t} onclick={() => (tool = t)} title={TOOL_HINT[t]}>{TOOL_LABEL[t]}</button>
@@ -371,6 +379,15 @@
             </div>
           </div>
         {/if}
+        <div class="sharebox">
+          <span class="dim">your book:</span>
+          {#each [100, 50, 35, 20, 10] as sh}
+            <button class="chip" class:active={share === sh} onclick={() => { share = sh; newGame(); }}>{sh === 100 ? 'whole market' : `${sh}%`}</button>
+          {/each}
+          {#if g?.share < 100}
+            <span class="dim">{g.bookHomes.toLocaleString()} of {g.totalHomes.toLocaleString()} homes (ACS)</span>
+          {/if}
+        </div>
         <div class="modes">
           <button class:active={mode === 'manual'} onclick={() => (mode = 'manual')}>PLAY</button>
           <button class:active={mode !== 'manual'} onclick={() => (mode = 'train')}>TRAIN BOT</button>
@@ -411,8 +428,11 @@
           {winner ? `${winner.algo} bot` : 'You'} — {scene.pods} pods · {Object.keys(g.parcels).length} parcels
           {winner?.config ? ` · ${serialize(winner.config)}` : ''}
         </p>
+        {#if g.share < 100}
+          <p class="dim">your book: {g.share}% share · {g.bookHomes.toLocaleString()} of {g.totalHomes.toLocaleString()} homes in territory — simulated draw (ACS B25001)</p>
+        {/if}
         <p>
-          <b>{coveredPct}%</b> of demand covered ·
+          <b>{coveredPct}%</b> of {g.share < 100 ? 'your book' : 'demand'} covered ·
           <b>{g.fairPlan}</b> parcels to the FAIR Plan ·
           {g.boundCount} bound · {g.penalties.length} strikes
         </p>
@@ -423,8 +443,11 @@
           = <b class:neg={g.premiums - g.claims - g.fines < 0}>
             ${Math.round(g.premiums - g.claims - g.fines).toLocaleString()}</b>
         </p>
-        <p class="dim">premiums ≈ $2.19/home-day · claims = county median ${(scene.severity ?? 0).toLocaleString()}/claim (NFIP, geocertdb) — that's actuarial science
+        <p class="dim">premiums ≈ $2.19/home-day · claims = ZCTA mean paid loss (NFIP claims, geocertdb; county median ${(scene.severity ?? 0).toLocaleString()} where no history) — that's actuarial science
         </p>
+        {#if scene.lesson}
+          <p class="lesson">the teach: {scene.lesson}</p>
+        {/if}
         {#if evalMedals(g).length}
           <p class="medals">★ {evalMedals(g).map((m) => CHALLENGES[m].label).join(' · ')}</p>
         {/if}
@@ -564,6 +587,9 @@
   .sheet b { color: #ffd97a; font-weight: 600; }
   .chip.medal { border: 1px solid #4a5a3c; color: #b8d08a; border-radius: .3rem; font-size: .68rem; }
   .medals { color: #ffd97a; font-size: .8rem; }
+  .lesson { color: #b8d08a; font-size: .76rem; font-style: italic; }
+  .sharebox { display: flex; gap: .35rem; align-items: center; flex-wrap: wrap; margin: .5rem 0; }
+  .res.book { color: #ffd97a; font-weight: 700; }
   .s-teach { font-size: .68rem; color: #b8d08a; font-style: italic; }
 
   footer { padding: .5rem .8rem; display: flex; justify-content: space-between; gap: 1rem; font-size: .75rem; flex-wrap: wrap; }

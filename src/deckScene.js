@@ -32,6 +32,7 @@ function fillColor(g) {
       if (p.boundDay != null && !p.voided) return [46, 130, 90, 190];
       return [22, 40, 52, 140];
     }
+    if (g.book && !g.book.has(f.properties.zcta)) return [18, 30, 40, 95]; // outside your book
     if (p.voided) return [160, 50, 50, 170];
     if (p.frozen) return [24, 32, 40, 200];               // moratorium dark
     if (p.mitigated) return [60, 160, 150, 190];
@@ -64,6 +65,7 @@ export function buildLayers(features, g, { pitched = false, waterT = 0 } = {}) {
       lineWidthUnits: 'pixels',
       pickable: true,
       updateTriggers: { getFillColor: [g], getLineColor: [g] },
+      transitions: { getFillColor: 700, getLineColor: 700 }, // moratorium/binds sweep in
     }),
   ];
 
@@ -116,9 +118,15 @@ export function buildLayers(features, g, { pitched = false, waterT = 0 } = {}) {
         filled: true,
         stroked: false,
         extruded: pitched,
-        getElevation: () => MAX_ELEVATION_M * 1.15 * waterT,
-        getFillColor: [40, 140, 220, Math.round(40 + 160 * waterT)],
+        // Per-parcel water depth ∝ flood exposure — the surge isn't flat.
+        getElevation: (f) =>
+          (0.25 + 0.75 * ((g.parcels[f.properties.zcta]?.floodPct ?? 0) / 100)) * MAX_ELEVATION_M * 1.15 * waterT,
+        getFillColor: (f) => {
+          const d = (g.parcels[f.properties.zcta]?.floodPct ?? 0) / 100;
+          return [40, 120 + Math.round(60 * (1 - d)), 220, Math.round(40 + 160 * waterT)];
+        },
         updateTriggers: { getFillColor: [waterT], getElevation: [waterT] },
+        transitions: { getElevation: 900, getFillColor: 900 }, // water rises, not pops
       })
     );
   }

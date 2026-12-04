@@ -1,6 +1,7 @@
 // MoraMora bot — policy search made playable. A config is a policy
 // parameterization; botChoose() maps (state, config) → action each tick.
 import { BINDING_WAIT_DAYS } from './rules.js';
+import { inBook } from './game.js';
 
 // Config: { zones:'any'|'sfha'|'x', headroom:0-15, scanPct:0-50, mitigate:0|1 }
 export const ARCHETYPES = {
@@ -33,7 +34,7 @@ export function cfgName(cfg) {
 export function botChoose(g, cfg, scansToday) {
   const zoneOk = (p) => cfg.zones === 'any' || (cfg.zones === 'sfha' ? p.sfha : !p.sfha);
   const candidates = Object.values(g.parcels)
-    .filter((p) => !p.frozen && !p.voided && p.boundDay == null && !p.mitigated && zoneOk(p))
+    .filter((p) => inBook(g, p) && !p.frozen && !p.voided && p.boundDay == null && !p.mitigated && zoneOk(p))
     .sort((a, b) => b.demand * (0.5 + b.floodPct / 100) - a.demand * (0.5 + a.floodPct / 100));
   if (!candidates.length) return null;
   const top = candidates[0];

@@ -2,7 +2,7 @@
 // Port boundary: mirrors rsct-marl-experiment env/agent interface
 // (encode → discrete key, act → macro-action, step → reward).
 import { BINDING_WAIT_DAYS } from '../rules.js';
-import { createGame, tick, act, dailySeed } from '../game.js';
+import { createGame, tick, act, dailySeed, inBook } from '../game.js';
 
 // Macro-actions over priority-sorted candidates — keeps |A| = 5
 // (parcel-choice remains heuristic; the LEARNED part is tool timing).
@@ -53,10 +53,10 @@ export function stepAction(g, idx) {
   const a = ACTIONS[idx];
   const before = g.penalties.length;
   let applied = true, p = null;
-  if (a === 'BIND_SFHA') { p = topParcel(g, (q) => q.sfha && !q.frozen && !q.voided && q.boundDay == null); applied = p && act(g, 'bind', p.zcta).ok; }
-  else if (a === 'BIND_ANY') { p = topParcel(g, (q) => !q.frozen && !q.voided && q.boundDay == null); applied = p && act(g, 'bind', p.zcta).ok; }
+  if (a === 'BIND_SFHA') { p = topParcel(g, (q) => inBook(g, q) && q.sfha && !q.frozen && !q.voided && q.boundDay == null); applied = p && act(g, 'bind', p.zcta).ok; }
+  else if (a === 'BIND_ANY') { p = topParcel(g, (q) => inBook(g, q) && !q.frozen && !q.voided && q.boundDay == null); applied = p && act(g, 'bind', p.zcta).ok; }
   else if (a === 'SCAN_TOP') { p = topParcel(g, (q) => !q.scanned); applied = p && act(g, 'scan', p.zcta).ok; }
-  else if (a === 'MITIGATE_TOP') { p = topParcel(g, (q) => !q.mitigated && q.boundDay == null); applied = p && act(g, 'mitigate', p.zcta).ok; }
+  else if (a === 'MITIGATE_TOP') { p = topParcel(g, (q) => inBook(g, q) && !q.mitigated && q.boundDay == null); applied = p && act(g, 'mitigate', p.zcta).ok; }
   else g.battery = 0; // WAIT = hold for the rest of the day
   let r = -0.01; // time cost
   if ((a === 'BIND_SFHA' || a === 'BIND_ANY') && applied && p && !p.voided) {
@@ -89,8 +89,8 @@ function terminal(g) {
 }
 
 // Run a full episode with a learner {act(stateKey)->idx, learn(s,a,r,s2,done), onEpisodeEnd}
-export function runEpisode(agent, scene, geojson, seed = dailySeed(scene.id)) {
-  const g = createGame(scene, geojson, seed);
+export function runEpisode(agent, scene, geojson, seed = dailySeed(scene.id), share = 100) {
+  const g = createGame(scene, geojson, seed, share);
   g.phase = 'play';
   let ret = 0;
   while (g.phase === 'play' && g.day < g.scene.floodDay) {

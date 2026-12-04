@@ -8,8 +8,8 @@ import { BINDING_WAIT_DAYS } from '../../rules.js';
 const NAMES = ['any', 'sfha', 'x'];
 const toCfg = (g) => ({ zones: NAMES[Math.max(0, Math.min(2, Math.round(g[0])))], headroom: Math.round(Math.max(0, Math.min(15, g[1]))), scanPct: Math.round(Math.max(0, Math.min(50, g[2]))), mitigate: g[3] > 0.5 ? 1 : 0 });
 
-function scoreCfg(cfg, scene, geojson, seed) {
-  const g = createGame(scene, geojson, seed);
+function scoreCfg(cfg, scene, geojson, seed, share = 100) {
+  const g = createGame(scene, geojson, seed, share);
   g.phase = 'play';
   let scans = 0;
   while (g.phase === 'play' && g.day < g.scene.floodDay) {
@@ -36,9 +36,9 @@ export function makeCEM({ pop = 16, elite = 4, iters = 8, sigma0 = 4 } = {}) {
   return {
     algo: 'CEM',
     // step() runs one generation; returns {gen, best, bestScore}
-    step(scene, geojson, seed) {
+    step(scene, geojson, seed, share = 100) {
       const sample = Array.from({ length: pop }, () => mu.map((m, i) => m + gauss() * sigma[i]));
-      const scored = sample.map((g) => ({ g, s: scoreCfg(toCfg(g), scene, geojson, seed) })).sort((a, b) => b.s - a.s);
+      const scored = sample.map((g) => ({ g, s: scoreCfg(toCfg(g), scene, geojson, seed, share) })).sort((a, b) => b.s - a.s);
       const elites = scored.slice(0, elite);
       for (let i = 0; i < mu.length; i++) {
         mu[i] = elites.reduce((t, e) => t + e.g[i], 0) / elites.length;
