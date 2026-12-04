@@ -8,7 +8,7 @@
   import { loadPack, loadRegistry, loadSceneManifest } from './packLoader.js';
   import { THUMBS } from './thumbs.js';
   import { getGeojson, buildLayers } from './deckScene.js';
-  import { leveesFor, leveeTrips } from './warroom.js';
+  import { leveesFor, leveeTrips, warLayersTo } from './warroom.js';
   import { buildBrief } from './briefing.js';
   import { createGame, tick, act, evalMedals } from './game.js';
   import { startAudio, setRain, tickSound, deadSound, breach, bookBell } from './audio.js';
@@ -77,6 +77,11 @@
       overlay = new MapboxOverlay({ interleaved: true, layers: [] });
       map.addControl(overlay);
       map.on('click', onMapClick);
+      window.__mm = () => ({ // headless verification hook — read-only
+        layers: map.getStyle().layers.map((l) => l.id),
+        loaded: map.loaded(), tilesLoaded: map.areTilesLoaded(),
+        center: map.getCenter().toArray(), zoom: map.getZoom(),
+      });
       features = (await getGeojson(scene.id)).features;
       // Community scenarios: registry → manifests → stage cards.
       const reg = await loadRegistry();
@@ -201,7 +206,8 @@
     await loadPack(s.id);
     features = (await getGeojson(s.id)).features;
     g = createGame(s, { features }, undefined, share);
-    map?.setStyle(sceneStyle(s.id, warroom));
+    map?.setStyle(sceneStyle(s.id));
+    if (warroom) map?.once('idle', () => warLayersTo(map, true)); // style wipe cleared them — re-add after reload
     map?.flyTo({ center: s.center, zoom: s.zoom, pitch: pitched ? 55 : 0 });
     refresh();
     playBrief(); // market orientation — the flyover before the shift
@@ -301,7 +307,7 @@
 
   async function toggleWarroom() {
     warroom = !warroom;
-    map?.setStyle(sceneStyle(scene.id, warroom));
+    if (map) warLayersTo(map, warroom); // runtime layers — no style rebuild, no blank flash
     clearInterval(warAnim);
     if (!warroom) { refresh(); return; }
     trips ??= leveeTrips(await leveesFor(features ?? []));

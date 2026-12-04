@@ -14,6 +14,44 @@ export const NFHL_TILES =
 const NLD_LINES =
   'https://services2.arcgis.com/FiaPA4ga0iQKduv3/arcgis/rest/services/NLD2_PUBLIC_v1/FeatureServer/7/query';
 
+// Runtime overlay — add/remove TACMAP raster layers without setStyle, so the
+// existing tiles stay painted while satellite/NFHL stream in. No blank flash.
+export function warLayersTo(map, on) {
+  const defs = [
+    ['satellite', SAT_TILES, 18, 1.0],
+    ['nfhl', NFHL_TILES, 15, 0.32],
+    ['roads', ROAD_TILES, 16, 0.75],
+  ];
+  if (on) {
+    for (const [id, tiles, maxzoom, opacity] of defs) {
+      if (!map.getSource(id)) map.addSource(id, { type: 'raster', tiles: [tiles], tileSize: 256, maxzoom });
+      if (!map.getLayer(id))
+        map.addLayer(
+          {
+            id, type: 'raster', source: id,
+            paint: { 'raster-opacity': opacity, 'raster-opacity-transition': { duration: 1200 } },
+          },
+          'zones-fill'
+        );
+    }
+    // crossfade, not blackout: basemap eases out as satellite streams in
+    map.setPaintProperty('basemap', 'raster-opacity-transition', { duration: 1600 });
+    map.setPaintProperty('zones-fill', 'fill-opacity-transition', { duration: 900 });
+    map.setPaintProperty('basemap', 'raster-opacity', 0);
+    map.setPaintProperty('zones-fill', 'fill-opacity', 0.3);
+  } else {
+    for (const [id] of defs) {
+      if (map.getLayer(id)) map.removeLayer(id);
+      if (map.getSource(id)) map.removeSource(id);
+    }
+    if (map.getLayer('basemap')) {
+      map.setPaintProperty('basemap', 'raster-opacity-transition', { duration: 800 });
+      map.setPaintProperty('basemap', 'raster-opacity', 0.85);
+    }
+    if (map.getLayer('zones-fill')) map.setPaintProperty('zones-fill', 'fill-opacity', 0.55);
+  }
+}
+
 const leveeCache = new Map();
 
 // Fetch NLD levee alignment lines intersecting the feature bbox.
