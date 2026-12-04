@@ -2,6 +2,7 @@
 // is a shrinking scatter disc, bound parcels carry countdown labels, and
 // the water layer ramps in at flood. Called on every state change.
 import { GeoJsonLayer, ScatterplotLayer, TextLayer } from '@deck.gl/layers';
+import { TripsLayer } from '@deck.gl/geo-layers';
 import { BINDING_WAIT_DAYS } from './rules.js';
 import { packUrl } from './packLoader.js';
 
@@ -42,8 +43,29 @@ function fillColor(g) {
   };
 }
 
-export function buildLayers(features, g, { pitched = false, waterT = 0 } = {}) {
+export function buildLayers(features, g, { pitched = false, waterT = 0, leveeTrips = null, warT = 0 } = {}) {
   const layers = [
+    // TACMAP: levee defense lines — a pulse travels each segment; cyan while
+    // it holds, red once the water is through. TripsLayer owns the motion.
+    ...(leveeTrips?.length
+      ? [
+          new TripsLayer({
+            id: 'levees',
+            data: leveeTrips,
+            getPath: (d) => d.path,
+            getTimestamps: (d) => d.timestamps,
+            getColor:
+              g.phase === 'flood' || g.phase === 'done' ? [255, 70, 70] : [140, 240, 255],
+            currentTime: warT,
+            trailLength: 30,
+            widthMinPixels: 4.5,
+            capRounded: true,
+            jointRounded: true,
+            fadeTrail: true,
+            updateTriggers: { getColor: [g.phase] },
+          }),
+        ]
+      : []),
     new GeoJsonLayer({
       id: `zones-${g.scene.id}`,
       data: features,

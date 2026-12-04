@@ -8,6 +8,7 @@
   import { loadPack, loadRegistry, loadSceneManifest } from './packLoader.js';
   import { THUMBS } from './thumbs.js';
   import { getGeojson, buildLayers } from './deckScene.js';
+  import { leveesFor, leveeTrips } from './warroom.js';
   import { createGame, tick, act, evalMedals } from './game.js';
   import { startAudio, setRain, tickSound, deadSound, breach } from './audio.js';
   import { loadProfile, createProfile, suggestHandle, postScore, getBoard } from './profile.js';
@@ -50,6 +51,12 @@
   let botCfg = $state(null);
   let hist = $state([]); // telemetry samples [{day, premiums}]
 
+  // TACMAP — satellite war-room: FEMA NFHL raster + animated NLD levee pulses
+  let warroom = $state(false);
+  let trips = $state(null); // levee trips for TripsLayer
+  let warT = 0;             // pulse clock (not reactive — feeds deck only)
+  let warAnim;
+
   const deadlineDay = $derived(scene.floodDay - BINDING_WAIT_DAYS);
 
   onMount(() => {
@@ -85,13 +92,13 @@
       g = createGame(scene, { features }, undefined, share);
       refresh();
     });
-    return () => { clearInterval(timer); map?.remove(); };
+    return () => { clearInterval(timer); clearInterval(warAnim); map?.remove(); };
   });
 
   function refresh() {
     if (!g) return;
     g = { ...g }; // new ref → deck updateTriggers + svelte reactivity
-    if (overlay && features) overlay.setProps({ layers: buildLayers(features, g, { pitched, waterT }) });
+    if (overlay && features) overlay.setProps({ layers: buildLayers(features, g, { pitched, waterT, leveeTrips: trips, warT }) });
   }
 
   function startShift() {
@@ -146,10 +153,11 @@
     scene = s;
     clearInterval(timer);
     scanned = null; waterT = 0; hist = []; winner = null;
+    trips = null; // new track, new levee bbox
     await loadPack(s.id);
     features = (await getGeojson(s.id)).features;
     g = createGame(s, { features }, undefined, share);
-    map?.setStyle(sceneStyle(s.id));
+    map?.setStyle(sceneStyle(s.id, warroom));
     map?.flyTo({ center: s.center, zoom: s.zoom, pitch: pitched ? 55 : 0 });
     refresh();
   }
@@ -246,6 +254,22 @@
     refresh();
   }
 
+  async function toggleWarroom() {
+    warroom = !warroom;
+    map?.setStyle(sceneStyle(scene.id, warroom));
+    clearInterval(warAnim);
+    if (!warroom) { refresh(); return; }
+    trips ??= leveeTrips(await leveesFor(features ?? []));
+    const t0 = performance.now();
+    warAnim = setInterval(() => {
+      warT = ((performance.now() - t0) / 100) % 100;
+      // straight to deck — no svelte spread, ~8fps is plenty for a pulse
+      if (overlay && features && g)
+        overlay.setProps({ layers: buildLayers(features, g, { pitched, waterT, leveeTrips: trips, warT }) });
+    }, 120);
+    refresh();
+  }
+
   const TOOL_LABEL = { scan: 'SCAN', bind: 'BIND', mitigate: 'MITIGATE', pickup: 'PICKUP' };
   const TOOL_HINT = {
     scan: 'reveal zone · risk · fuse',
@@ -267,6 +291,7 @@
         <button class:active={scene.id === s.id} onclick={() => pickStage(s)}>{s.name}</button>
       {/each}
       <button class:active={pitched} onclick={toggle3d}>3D</button>
+      <button class:active={warroom} onclick={toggleWarroom} title="satellite + real FEMA flood grid + levee status">TACMAP</button>
     </nav>
   </header>
 
