@@ -5,6 +5,10 @@ on:
       - src/onboardingExperiment.js
       - src/App.svelte
       - tests/onboardingExperiment.test.js
+      - tests/wr-exp-001-browser.mjs
+      - src/rules.js
+      - package.json
+      - package-lock.json
       - .github/workflows/wr-exp-001.yml
   push:
     branches: [experiment/wr-exp-001]
@@ -19,3 +23,31 @@ jobs:
         with:
           node-version: '22'
       - run: node --test tests/onboardingExperiment.test.js
+  onboarding-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # Existing lockfile includes a direct darwin-x64 Rollup binary;
+      # --force permits installing it alongside the normal Linux optional binary.
+      - run: npm ci --force
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+        env:
+          VITE_WR_EXPERIMENT_ENABLED: 'true'
+          VITE_WR_AMPLITUDE_API_KEY: WR_QA_FAKE_KEY
+          VITE_WR_BUILD_ID: ${{ github.sha }}
+      - name: Run isolated browser QA
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 4173 > /tmp/wr-preview.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; cat /tmp/wr-preview.log' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:4173/ >/dev/null
+          node tests/wr-exp-001-browser.mjs
