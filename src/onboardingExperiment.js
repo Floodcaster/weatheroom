@@ -1,4 +1,5 @@
 // WR-EXP-001: browser-level anonymous allocation. No profile or identity data.
+import { BINDING_WAIT_DAYS } from './rules.js';
 export const EXPERIMENT = 'wr_exp_001_onboarding_v1';
 export const PROJECT_ID = 928514;
 export const STORAGE_KEY = 'wr_exp_001_player_v1';
@@ -52,7 +53,13 @@ export function createTracker({ storage, crypto, assignment, buildId, send, now 
   let chain = Promise.resolve();
   let run = null;
   const p = assignment;
-  const allowed = () => active && readConsent(storage);
+  const allowed = () => {
+    if (!active || !readConsent(storage)) return false;
+    try {
+      const current = JSON.parse(storage.getItem(STORAGE_KEY));
+      return current?.id === p.id && current.variant === p.variant;
+    } catch { return false; }
+  };
   function save() {
     if (!allowed()) return false;
     try {
@@ -79,6 +86,8 @@ export function createTracker({ storage, crypto, assignment, buildId, send, now 
         if (!p.exposedAt || !await send(event('wr_experiment_exposed', p.id + ':exposure', p.exposedAt))) return;
         p.exposureAck = true; save();
       }
+      // Consent/assignment may change while an exposure request is in flight.
+      if (!allowed()) return;
       if (e.event_type === 'wr_experiment_exposed' && p.exposureAck) return;
       if (await send(e) && e.event_type === 'wr_experiment_exposed') { p.exposureAck = true; save(); }
     }).catch(() => {});
@@ -107,7 +116,7 @@ export function createTracker({ storage, crypto, assignment, buildId, send, now 
     firstBind(g, result) {
       if (!run || run.bound || run.completed || !result?.ok || result.voided) return;
       run.bound = true;
-      runEvent('wr_first_bind', { game_day: g.day, in_force_before_flood: g.day + 30 <= g.scene.floodDay });
+      runEvent('wr_first_bind', { game_day: g.day, in_force_before_flood: g.day + BINDING_WAIT_DAYS <= g.scene.floodDay });
       if (factors(p.variant).guided_first_decision) runEvent('wr_tutorial_completed');
     },
     complete(g) {
@@ -118,8 +127,11 @@ export function createTracker({ storage, crypto, assignment, buildId, send, now 
         bound_count: g.boundCount, strikes: g.penalties.length });
       p.completedRun = { id: run.id, time: now() }; save();
     },
-    shareClick() { if (run?.completed) runEvent('wr_share_clicked'); },
-    shareComplete() { if (run?.completed) runEvent('wr_share_completed'); },
+    shareClick() {
+      if (!run?.completed || !allowed()) return null;
+      runEvent('wr_share_clicked'); return run.id;
+    },
+    shareComplete(runId) { if (run?.completed && run.id === runId) runEvent('wr_share_completed'); },
     error(category) {
       if (['load_failed', 'run_failed'].includes(category)) runEvent('wr_run_error', { error_category: category });
     },
