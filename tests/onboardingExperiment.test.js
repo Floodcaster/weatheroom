@@ -49,7 +49,7 @@ test('exposure before start, one accepted bind, real report, replay and clipboar
     send:async e=>{sent.push(e);return true},now:()=>++clock});
   t.expose(); t.expose(); t.start(game()); t.firstBind(game(),{ok:true,voided:true});
   t.firstBind(game(),{ok:true}); t.firstBind(game(),{ok:true}); t.complete(game()); t.complete(game());
-  t.shareClick(); t.shareComplete(); t.abandon(); t.start(game()); await t.flush();
+  const shareRun=t.shareClick(); t.shareComplete(shareRun); t.abandon(); t.start(game()); await t.flush();
   assert.deepEqual(sent.map(e=>e.event_type),['wr_experiment_exposed','wr_run_started','wr_first_bind',
     'wr_tutorial_completed','wr_run_completed','wr_share_clicked','wr_share_completed','wr_run_started','wr_replay_started']);
   assert.equal(new Set(sent.map(e=>e.insert_id)).size,sent.length);
@@ -81,4 +81,23 @@ test('abandoned run does not produce outcomes; transport requires an ingestion r
   });
   assert.equal(await send(sent[0]),true);
   assert.equal(await amplitudeSender('fake',async()=>({ok:false}))(sent[0]),false);
+});
+
+test('stale tracker cannot send after consent revocation and re-enrollment', async () => {
+  const s=memory(), c=cryptoFor(0), sent=[]; setConsent(s,true);
+  const t=createTracker({storage:s,crypto:c,assignment:getAssignment(s,c),buildId:'test',
+    send:async e=>{sent.push(e);return true}});
+  t.expose(); await t.flush();
+  setConsent(s,false); setConsent(s,true); getAssignment(s,c);
+  t.start(game()); await t.flush();
+  assert.deepEqual(sent.map(e=>e.event_type),['wr_experiment_exposed']);
+});
+test('late clipboard receipt cannot be attributed to a new completed run', async () => {
+  const s=memory(), c=cryptoFor(0), sent=[]; setConsent(s,true);
+  const t=createTracker({storage:s,crypto:c,assignment:getAssignment(s,c),buildId:'test',
+    send:async e=>{sent.push(e);return true}});
+  t.expose(); t.start(game()); t.complete(game()); const old=t.shareClick();
+  t.abandon(); t.start(game()); t.complete(game()); t.shareComplete(old);
+  await t.flush();
+  assert.equal(sent.filter(e=>e.event_type==='wr_share_completed').length,0);
 });
