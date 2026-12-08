@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, tick as renderTick } from 'svelte';
   import maplibregl from 'maplibre-gl';
   import 'maplibre-gl/dist/maplibre-gl.css';
   import { MapboxOverlay } from '@deck.gl/mapbox';
@@ -17,6 +17,40 @@
   import { encodeState, stepAction } from './rl/adapter.js';
   import { botChoose, serialize, parseBot, cfgName } from './bot.js';
   import Telemetry from './telemetry.svelte';
+  import { productionEnabled, qaArm, readConsent, setConsent, getAssignment, factors,
+    createTracker, amplitudeSender } from './onboardingExperiment.js';
+
+  const experimentEnabled = productionEnabled(import.meta.env, location);
+  const localQaArm = qaArm(import.meta.env, location);
+  const analyticsStorage = { getItem: (k) => localStorage.getItem(k), setItem: (k, v) => localStorage.setItem(k, v),
+    removeItem: (k) => localStorage.removeItem(k) };
+  let experimentArm = $state(localQaArm);
+  let analyticsConsent = $state(readConsent(analyticsStorage));
+  let tracker = null;
+  let guideStep = $state(0);
+  const missionIntro = $derived(experimentArm && factors(experimentArm).mission_intro);
+  const guidedFirst = $derived(experimentArm && factors(experimentArm).guided_first_decision);
+  function configureAnalytics() {
+    tracker?.stop();
+    tracker = null;
+    experimentArm = localQaArm;
+    if (!experimentEnabled || !analyticsConsent) return;
+    const assignment = getAssignment(analyticsStorage, crypto);
+    if (!assignment) return;
+    tracker = createTracker({ storage: analyticsStorage, crypto, assignment,
+      buildId: import.meta.env.VITE_WR_BUILD_ID,
+      send: amplitudeSender(import.meta.env.VITE_WR_AMPLITUDE_API_KEY) });
+    experimentArm = assignment.variant;
+  }
+  function changeAnalyticsConsent(yes) {
+    analyticsConsent = setConsent(analyticsStorage, yes) && yes;
+    configureAnalytics();
+    // The consent panel is common to every arm; enroll only after treatment renders.
+    void renderTick().then(() => { if (g?.phase === 'title' && !brief) tracker?.expose(); });
+  }
+  function recordExposure() {
+    void renderTick().then(() => { if (g?.phase === 'title' && !brief) tracker?.expose(); });
+  }
 
   let mapEl, map, overlay;
   let features = $state(null);
@@ -65,6 +99,7 @@
   const deadlineDay = $derived(scene.floodDay - BINDING_WAIT_DAYS);
 
   onMount(() => {
+    configureAnalytics();
     loadPack(scene.id).then(async () => {
       map = new maplibregl.Map({
         container: mapEl,
@@ -102,7 +137,7 @@
       g = createGame(scene, { features }, undefined, share);
       refresh();
     });
-    return () => { clearInterval(timer); clearInterval(warAnim); clearTimeout(briefTimer); map?.remove(); };
+    return () => { tracker?.stop(); clearInterval(timer); clearInterval(warAnim); clearTimeout(briefTimer); map?.remove(); };
   });
 
   let negRung = false; // margin-call bell — edge-triggered on net<0
@@ -145,18 +180,29 @@
   }
 
   function startShift() {
+    if (!g || g.phase !== 'title') return;
     if (brief) skipBrief();
+    mode = 'manual';
+    guideStep = 0;
+    tracker?.expose();
+    tracker?.start(g);
     startAudio();
     g.phase = 'play';
     refresh();
     clearInterval(timer);
     timer = setInterval(() => {
       if (g.phase !== 'play') return;
-      tick(g);
-      hist = [...hist, { day: g.day, premiums: g.premiums }];
-      setRain(g.day / g.scene.floodDay);
-      if (g.phase === 'flood') runFlood();
-      refresh();
+      try {
+        tick(g);
+        hist = [...hist, { day: g.day, premiums: g.premiums }];
+        setRain(g.day / g.scene.floodDay);
+        if (g.phase === 'flood') runFlood();
+        refresh();
+      } catch (error) {
+        tracker?.error('run_failed');
+        clearInterval(timer);
+        throw error;
+      }
     }, DAY_MS);
   }
 
@@ -175,6 +221,9 @@
       refresh();
       if (waterT >= 1) {
         clearInterval(anim); g.phase = 'done'; refresh();
+        const finishedGame = g;
+        const finishedTracker = mode === 'manual' ? tracker : null;
+        void renderTick().then(() => { if (g === finishedGame && g.phase === 'done') finishedTracker?.complete(finishedGame); });
         map.easeTo({ center: scene.center, zoom: scene.zoom, pitch: 38, duration: 2200 }); // pull back — whole footprint
         if (profile) {
           g.coveredPct = coveredPct;
@@ -191,13 +240,16 @@
     if (!zcta) return;
     const r = act(g, tool, zcta);
     if (!r.ok) return;
-    if (tool === 'scan') { scanned = g.parcels[zcta]; tickSound(); }
+    if (tool === 'scan') { scanned = g.parcels[zcta]; if (guideStep === 0) guideStep = 1; tickSound(); }
     else if (r.voided || r.fined) deadSound();
     else tickSound();
+    if (tool === 'bind' && !r.voided) { guideStep = 2; if (mode === 'manual') tracker?.firstBind(g, r); }
     refresh();
   }
 
   async function pickStage(s) {
+    tracker?.abandon();
+    guideStep = 0;
     scene = s;
     clearInterval(timer);
     scanned = null; waterT = 0; hist = []; winner = null;
@@ -214,6 +266,9 @@
   }
 
   function newGame() {
+    tracker?.abandon();
+    guideStep = 0;
+    mode = 'manual';
     g = createGame(scene, { features }, undefined, share);
     tool = 'bind'; scanned = null; waterT = 0; board = null; hist = []; winner = null; negRung = false;
     refresh();
@@ -261,6 +316,7 @@
   }
 
   function runWinner() {
+    tracker?.abandon();
     mode = 'botwatch';
     g = createGame(scene, { features }, undefined, share);
     g.phase = 'play';
@@ -290,12 +346,14 @@
   }
 
   async function challenge_a_friend() {
+    const shareTracker = mode === 'manual' ? tracker : null;
+    const shareRunId = shareTracker?.shareClick();
     const who = profile?.handle ?? 'a friend';
     const code = profile?.myCode ? `&code=${profile.myCode}` : '';
     const botParam = winner?.config ? `&bot=${serialize(winner.config)}` : '';
     const link = `${location.origin}/?s=${scene.id}${code}&vs=${who}:${coveredPct}${botParam}`;
     const text = `MORAMORA — ${who} covered ${coveredPct}% of demand in ${scene.name}. Beat it: ${link}`;
-    try { await navigator.clipboard.writeText(text); shared = 'link copied'; }
+    try { await navigator.clipboard.writeText(text); shared = 'link copied'; shareTracker?.shareComplete(shareRunId); }
     catch { shared = link; }
   }
 
@@ -388,7 +446,15 @@
       {#each scene.tools as t}
         <button class:active={tool === t} onclick={() => (tool = t)} title={TOOL_HINT[t]}>{TOOL_LABEL[t]}</button>
       {/each}
-      <span class="hint">{g.day < 4 ? 'tap a parcel — SCAN before you BIND' : TOOL_HINT[tool]}</span>
+      {#if guidedFirst && mode === 'manual' && guideStep < 2}
+        <span class="hint" data-wr-guide={guideStep}>
+          {guideStep === 0 ? '1 / 3 · Select SCAN, then tap a parcel to see risk and coverage timing.' : '2 / 3 · Select BIND, then tap a parcel in your book before the deadline.'}
+        </span>
+      {:else if guidedFirst && mode === 'manual' && guideStep === 2}
+        <span class="hint" data-wr-guide="2">3 / 3 · Coverage placed. Watch the clock and the storm, then review your result.</span>
+      {:else}
+        <span class="hint">{g.day < 4 ? 'tap a parcel — SCAN before you BIND' : TOOL_HINT[tool]}</span>
+      {/if}
     </div>
   {/if}
 
@@ -417,12 +483,31 @@
 
   {#if g?.phase === 'title' && !brief}
     <div class="overlay">
-      <div class="card">
+      <div class="card" use:recordExposure data-wr-arm={experimentArm ?? 'off'}>
         <h2>MORAMORA</h2>
+        {#if experimentEnabled}
+          <div class="wr-consent">
+            <span class="dim">Optional anonymous gameplay analytics. No profile details are sent.</span>
+            {#if analyticsConsent}
+              <button class="chip" onclick={() => changeAnalyticsConsent(false)}>Disable analytics</button>
+            {:else}
+              <button class="chip" onclick={() => changeAnalyticsConsent(true)}>Allow analytics</button>
+              <button class="chip" onclick={() => changeAnalyticsConsent(false)}>Continue without analytics</button>
+            {/if}
+          </div>
+        {/if}
+        {#if localQaArm}<p class="dim">LOCAL QA · arm {localQaArm} · no analytics sent</p>{/if}
         {#if challenge}
           <p class="chall">{challenge.handle} covered {challenge.pct}% of {scene.name}.<br /><b>Beat it.</b></p>
         {:else}
           <p class="tag">Coverage binds in 30 days.<br />The river doesn't.</p>
+        {/if}
+        {#if missionIntro}
+          <div class="wr-mission" data-wr-mission>
+            <b>Your mission: protect households before the storm.</b>
+            <p>You run a flood insurer. Choose which areas to cover using a limited number of pods (coverage actions). Smaller market shares mean fewer homes in your book.</p>
+            <p>Coverage takes 30 game-days to become active. Aim to protect homes while managing premiums, claims and penalties.</p>
+          </div>
         {/if}
         {#if sharedBot}
           <div class="botbox">
@@ -550,6 +635,7 @@
             {/if}
           </div>
         {:else}
+          {#if guidedFirst}<p class="dim" data-wr-guide-intro>First decision: SCAN → BIND → watch the storm. The clock keeps running.</p>{/if}
           <button class="go" onclick={startShift}>START SHIFT</button>
           <button class="chip" onclick={playBrief} title="market flyover — top risks, steals, breach point">▶ MARKET BRIEF</button>
         {/if}
@@ -656,6 +742,9 @@
 </div>
 
 <style>
+  .wr-consent { display:flex; gap:.35rem; flex-wrap:wrap; align-items:center; margin:.4rem 0; }
+  .wr-mission { border:1px solid #315464; padding:.6rem; margin:.5rem 0; border-radius:.4rem; color:#e8f0f2; font-size:.85rem; }
+  .wr-mission p { margin:.35rem 0; }
   :global(body) { margin: 0; background: #0b1d2a; color: #e8f0f2; font-family: system-ui; }
   .shell { position: relative; display: grid; grid-template-rows: auto auto 1fr auto auto; height: 100dvh; }
   header { padding: .55rem .8rem; display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
