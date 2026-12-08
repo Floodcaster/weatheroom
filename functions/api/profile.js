@@ -42,8 +42,13 @@ export async function onRequestPost({ request, env }) {
   return json({ playerId, handle: clean, myCode });
 }
 
+// Public read: handle only. The stored record holds email, confirmToken and
+// invite lineage — none of it may leave the server. Allowlist, never denylist,
+// so fields added to the record later stay private by default.
 export async function onRequestGet({ request, env }) {
   const id = new URL(request.url).searchParams.get('id');
-  const p = id && await env.PLAYERS.get(`profile:${id}`);
-  return p ? new Response(p, { headers: { 'content-type': 'application/json' } }) : json({ error: 'not found' }, 404);
+  const raw = id && await env.PLAYERS.get(`profile:${id}`);
+  if (!raw) return json({ error: 'not found' }, 404);
+  const { handle } = JSON.parse(raw);
+  return json({ handle });
 }
