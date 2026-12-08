@@ -192,11 +192,17 @@
     clearInterval(timer);
     timer = setInterval(() => {
       if (g.phase !== 'play') return;
-      tick(g);
-      hist = [...hist, { day: g.day, premiums: g.premiums }];
-      setRain(g.day / g.scene.floodDay);
-      if (g.phase === 'flood') runFlood();
-      refresh();
+      try {
+        tick(g);
+        hist = [...hist, { day: g.day, premiums: g.premiums }];
+        setRain(g.day / g.scene.floodDay);
+        if (g.phase === 'flood') runFlood();
+        refresh();
+      } catch (error) {
+        tracker?.error('run_failed');
+        clearInterval(timer);
+        throw error;
+      }
     }, DAY_MS);
   }
 
@@ -341,13 +347,13 @@
 
   async function challenge_a_friend() {
     const shareTracker = mode === 'manual' ? tracker : null;
-    shareTracker?.shareClick();
+    const shareRunId = shareTracker?.shareClick();
     const who = profile?.handle ?? 'a friend';
     const code = profile?.myCode ? `&code=${profile.myCode}` : '';
     const botParam = winner?.config ? `&bot=${serialize(winner.config)}` : '';
     const link = `${location.origin}/?s=${scene.id}${code}&vs=${who}:${coveredPct}${botParam}`;
     const text = `MORAMORA — ${who} covered ${coveredPct}% of demand in ${scene.name}. Beat it: ${link}`;
-    try { await navigator.clipboard.writeText(text); shared = 'link copied'; shareTracker?.shareComplete(); }
+    try { await navigator.clipboard.writeText(text); shared = 'link copied'; shareTracker?.shareComplete(shareRunId); }
     catch { shared = link; }
   }
 
