@@ -1,8 +1,8 @@
 // RL environment adapter — MoraMora as an MDP.
 // Port boundary: mirrors rsct-marl-experiment env/agent interface
 // (encode → discrete key, act → macro-action, step → reward).
-import { BINDING_WAIT_DAYS } from '../rules.js';
-import { createGame, tick, act, dailySeed, inBook } from '../game.js';
+import { BINDING_WAIT_DAYS, ANNUAL_PREMIUM_PER_HOME } from '../rules.js';
+import { createGame, tick, act, dailySeed, inBook, inForce } from '../game.js';
 
 // Macro-actions over priority-sorted candidates — keeps |A| = 5
 // (parcel-choice remains heuristic; the LEARNED part is tool timing).
@@ -74,7 +74,7 @@ export function stepAction(g, idx) {
 function inForceCount(g) {
   let n = 0;
   for (const p of Object.values(g.parcels)) {
-    if (p.boundDay != null && !p.voided && p.boundDay + BINDING_WAIT_DAYS <= g.day) n += 1;
+    if (inForce(p, g.day)) n += 1;
   }
   return n;
 }
@@ -84,7 +84,7 @@ function inForceCount(g) {
 // agent feels adverse selection without abandoning the coverage mandate.
 function terminal(g) {
   const coveredPct = g.totalDemand ? (g.coveredWeight / g.totalDemand) * 100 : 0;
-  const pnl = (g.premiums - 0.05 * g.claims - g.fines) / g.scene.severity;
+  const pnl = 100 * (g.premiums - g.claims - g.fines) / Math.max(1, g.totalDemand * ANNUAL_PREMIUM_PER_HOME);
   return coveredPct - 0.2 * g.fairPlan - 5 * g.penalties.length + 0.5 * pnl;
 }
 
