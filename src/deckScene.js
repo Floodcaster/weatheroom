@@ -4,6 +4,7 @@
 import { GeoJsonLayer, ScatterplotLayer, TextLayer } from '@deck.gl/layers';
 import { TripsLayer } from '@deck.gl/geo-layers';
 import { BINDING_WAIT_DAYS } from './rules.js';
+import { inForce } from './game.js';
 import { packUrl } from './packLoader.js';
 
 const cache = new Map();
@@ -30,14 +31,16 @@ function fillColor(g) {
     if (!p) return [30, 50, 64, 150];
     if (g.phase === 'flood' || g.phase === 'done') {
       if (p.flooded) return [30, 90, 160, 210];           // water
-      if (p.boundDay != null && !p.voided) return [46, 130, 90, 190];
+      if (inForce(p, g.scene.floodDay)) return [46, 130, 90, 190];
       return [22, 40, 52, 140];
     }
     if (g.book && !g.book.has(f.properties.zcta)) return [18, 30, 40, 95]; // outside your book
     if (p.voided) return [160, 50, 50, 170];
-    if (p.frozen) return [24, 32, 40, 200];               // moratorium dark
+    if (inForce(p, g.day)) return [46, 130, 90, 200]; // existing coverage survives freeze
+    if (p.boundDay != null && p.nonrenewalDay != null && p.nonrenewalDay <= g.day) return [100, 100, 110, 160];
+    if (p.boundDay != null) return p.boundDay + BINDING_WAIT_DAYS <= g.scene.floodDay ? [200, 150, 60, 200] : [160, 90, 65, 185];
+    if (p.frozen) return [24, 32, 40, 200]; // freeze of new binds only
     if (p.mitigated) return [60, 160, 150, 190];
-    if (p.boundDay != null) return [200, 150, 60, 200];   // ring burning
     const q = (p.floodPct ?? 0) / 100;
     return p.sfha ? [61, 155, 209, 185] : [22 + q * 60, 48 + q * 110, 63 + q * 130, 165];
   };
@@ -97,8 +100,9 @@ export function buildLayers(features, g, { pitched = false, waterT = 0, leveeTri
       getFillColor: fillColor(g),
       getLineColor: (f) => {
         const p = g.parcels[f.properties.zcta];
-        if (p?.frozen) return [90, 90, 110, 160];
+        if (inForce(p, g.day)) return [126, 201, 126, 220];
         if (p?.boundDay != null && !p.voided) return [255, 200, 90, 220];
+        if (p?.frozen) return [90, 90, 110, 160];
         return p?.sfha ? [127, 196, 232, 140] : [90, 120, 150, 110];
       },
       getLineWidth: 1.4,
@@ -134,6 +138,8 @@ export function buildLayers(features, g, { pitched = false, waterT = 0, leveeTri
           getPosition: (p) => p.center,
           getText: (p) => {
             const left = Math.max(0, p.boundDay + BINDING_WAIT_DAYS - g.day);
+            if (p.nonrenewalDay != null && p.nonrenewalDay <= g.day) return 'expired';
+            if (p.boundDay + BINDING_WAIT_DAYS > g.scene.floodDay) return 'late';
             return left === 0 ? '✓' : `${left}d`;
           },
           getSize: 13,

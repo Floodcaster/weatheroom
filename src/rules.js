@@ -18,6 +18,8 @@ export const FLOOD_PHYSICS = {
 
 // Wall-clock pacing: one game-day per tick. ~90-second stages.
 export const DAY_MS = 1500;
+// Common, bounded real-time planning grace before the storm clock begins.
+export const FIRST_DECISION_MS = 45000;
 // Daily action pool — spend-or-lose (critic fix F3: forces a decision cadence).
 export const BATTERY_PER_DAY = 4;
 
@@ -25,9 +27,13 @@ export const BATTERY_PER_DAY = 4;
 // (s3://swarm-floodrsct-data/raw/geocertdb2026/nfip_claims_zcta.parquet,
 // median mean-loss-per-claim joined to county FIPS):
 //   LA County  $7,049 · SF County $11,528 · Monterey (Pajaro) $16,552
-// Premium: NFIP national average ≈ $800/yr → $2.19 per in-force day.
-// Fine: administrative penalty per strike (Ins. Code scale) — $5,000.
-export const PREMIUM_PER_DAY = 800 / 365;
+// Illustrative annual policy-book economics, NOT a fitted insurance tariff.
+// Annual written premium is compared with modeled event losses, not a few
+// days of earned premium. Only a fraction of homes in a flooded ZCTA claim.
+// The incident fraction is a provisional game-balance assumption, not data.
+export const ANNUAL_PREMIUM_PER_HOME = 800;
+export const FLOODED_HOME_CLAIM_FRACTION = 0.05;
+// Fine: illustrative administrative penalty per strike — $5,000.
 export const FINE_PER_STRIKE = 5000;
 export const MITIGATION_CREDIT = 0.4; // CRS-flavored claim reduction
 
@@ -60,11 +66,11 @@ export const SCENES = [
     sheet: {
       forecast: 'AR breaks up — water falls anywhere on the map',
       surface: 'scattered hits — Zone X takes losses too',
-      hazard: 'no shield this stage · moratorium slams day 16',
+      hazard: 'no shield this stage · moratorium day 16 · after the useful bind window (day 10)',
     },
     challenges: ['contrarian'],
     tier: 'NOVICE',
-    whofor: 'first storm — scattered hits, forgiving fuse',
+    whofor: 'first storm — simpler tools, last useful bind day 10',
     lesson: 'the AR does not read your flood map — Zone X took losses the SFHA layer painted safe',
     householdLabel: 'Sepulveda Basin block',
   },
@@ -89,12 +95,12 @@ export const SCENES = [
     sheet: {
       forecast: 'king tide is knowable · the surge band is not',
       surface: 'correlated — the whole shoreline band floods at once',
-      hazard: 'double jeopardy: moratorium day 44 · §675.1 shield day 52',
+      hazard: 'moratorium day 44 · last useful bind day 30; shield day 52 (context only)',
     },
     challenges: ['cleanbook'],
     tier: 'INTERMEDIATE',
-    whofor: 'double jeopardy — two laws land in the same week',
-    lesson: 'moratorium and shield can land in the same week — the law moves faster than your book',
+    whofor: 'correlated coastal risk · longer bind window',
+    lesson: 'a long warning window does not eliminate concentrated coastal losses',
     householdLabel: 'Mission Creek rowhouse',
   },
   {
@@ -118,12 +124,12 @@ export const SCENES = [
     sheet: {
       forecast: 'the levee will go · WHERE along it is unknown',
       surface: 'binary — the whole valley floor goes at the breach',
-      hazard: 'shortest fuse on the tour: 15 effective bind days',
+      hazard: 'last useful bind day 15 · moratorium day 30',
     },
     challenges: ['ninth'],
     tier: 'EXAM',
-    whofor: 'the exam — shortest fuse, binary surface, no room to learn mid-run',
-    lesson: 'you cannot bind after the storm is named — §61.11(d) is the whole game',
+    whofor: 'the exam — binary flood outcome, last useful bind day 15',
+    lesson: 'coverage must mature before the water arrives — the 30-day wait is the game',
     householdLabel: 'Ninth Street household',
   },
 ];

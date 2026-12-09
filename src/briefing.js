@@ -3,6 +3,7 @@
 // under-priced steals, and the breach point. Same math runs for every scene
 // (official + community) so a new track ships its intro for free.
 import { inBook } from './game.js';
+import { BINDING_WAIT_DAYS, FLOODED_HOME_CLAIM_FRACTION } from './rules.js';
 
 export function buildBrief(g, features) {
   const s = g.scene;
@@ -10,8 +11,8 @@ export function buildBrief(g, features) {
     .map((f) => {
       const p = g.parcels[f.properties.zcta];
       if (!p) return null;
-      const sev = p.sev ?? s.severity;
-      const expLoss = sev * p.demand * (p.floodPct / 100); // expected $ per event
+      const sev = p.sev || s.severity;
+      const expLoss = sev * p.demand * (p.floodPct / 100) * FLOODED_HOME_CLAIM_FRACTION; // exposure proxy, not expected loss
       return { zcta: p.zcta, center: p.center, demand: p.demand, floodPct: p.floodPct, sev, sfha: p.sfha, expLoss };
     })
     .filter(Boolean);
@@ -34,27 +35,27 @@ export function buildBrief(g, features) {
     {
       tag: 'THE MARKET',
       line: `${s.name.toUpperCase()} — ${homes.toLocaleString()} homes in scope`,
-      sub: `expected single-event loss $${fmt(totalLoss)} · ${g.book ? `${g.share}% book` : 'whole market'}`,
+      sub: `illustrative exposure proxy $${fmt(totalLoss)} · ${g.book ? `${(100*g.bookHomes/g.totalHomes).toFixed(1)}% actual book` : 'whole market'}`,
       center: s.center, zoom: s.zoom, tone: 'map',
     },
     ...risks.map((r, i) => ({
       tag: i === 0 ? 'HIGHEST RISK' : 'RISK #2',
       line: `ZCTA ${r.zcta} — ${r.floodPct}% exposure · $${fmt(r.sev)}/claim`,
-      sub: `expected $${fmt(r.expLoss)} — ${riskShare && i === 0 ? `${riskShare}% of the book's loss in one parcel` : 'lives or dies by the map'}`,
+      sub: `exposure proxy ${fmt(r.expLoss)} — ${riskShare && i === 0 ? `${riskShare}% of the book's modeled exposure in one area` : 'lives or dies by the map'}`,
       center: r.center, zoom: z(2.6), tone: 'risk',
     })),
     ...(steal
       ? [{
           tag: 'THE STEAL',
           line: `ZCTA ${steal.zcta} — ${steal.demand.toLocaleString()} homes · ${steal.floodPct}% exposure`,
-          sub: steal.sfha ? 'in the zone but cheap to hold' : 'outside the SFHA — premium-rich, claim-poor',
+          sub: steal.sfha ? 'in-zone, lower mapped exposure' : 'outside the SFHA — lower mapped exposure, not zero risk',
           center: steal.center, zoom: z(2.6), tone: 'steal',
         }]
       : []),
     {
       tag: 'THE WOUND',
       line: 'the breach point — where the water enters',
-      sub: `${s.days}d forecast · ${Math.max(0, s.floodDay - 30)} effective bind days`,
+      sub: `${s.days}d forecast · ${Math.max(0, s.floodDay - BINDING_WAIT_DAYS + 1)} effective bind days`,
       center: s.epicenter ?? s.center, zoom: z(3), tone: 'wound',
     },
   ];
