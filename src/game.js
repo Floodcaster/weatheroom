@@ -1,6 +1,6 @@
 // MoraMora game engine — deterministic, seeded, pure-JS state machine.
 // Outcome resolves from (seed, ordered inputs) → replayable (DESIGN.md §9).
-import { BINDING_WAIT_DAYS, BATTERY_PER_DAY, PREMIUM_PER_DAY, FINE_PER_STRIKE, MITIGATION_CREDIT } from './rules.js';
+import { BINDING_WAIT_DAYS, NONRENEWAL_FUSE_DAYS, BATTERY_PER_DAY, ANNUAL_PREMIUM_PER_HOME, FLOODED_HOME_CLAIM_FRACTION, FINE_PER_STRIKE, MITIGATION_CREDIT } from './rules.js';
 
 export function mulberry32(seed) {
   let a = seed >>> 0;
@@ -70,7 +70,7 @@ export function createGame(scene, geojson, seed = dailySeed(scene.id), share = 1
       zcta: p.zcta, county: p.county, sfha: !!p.sfha,
       floodPct: p.flood_pct_a ?? 0, center: c, area, demand,
       sev: p.sev > 0 ? p.sev : 0,
-      scanned: false, frozen: false, boundDay: null, mitigated: false,
+      scanned: false, frozen: false, boundDay: null, nonrenewalDay: null, premiumWritten: false, mitigated: false,
       voided: false, flooded: false, floodRoll: rng(),
     };
     totalHomes += demand;
@@ -117,7 +117,7 @@ export function createGame(scene, geojson, seed = dailySeed(scene.id), share = 1
     coneStart, cone: { center: coneStart.slice(), radius: scene.coneR0 },
     jitters,
     shield: false, moratoriumOn: false,
-    penalties: [], fairPlan: 0,
+    penalties: [], fairPlan: 0, uninsuredFloodedHomes: 0, mitigatedUninsuredHomes: 0, claimHomes: 0,
     coveredWeight: 0, boundCount: 0, floodedCount: 0, coveredParcels: [],
     premiums: 0, claims: 0, fines: 0,
     log: [],
@@ -140,17 +140,37 @@ export function coneAt(g, day) {
   };
 }
 
+// An invalid attempt never cancels an existing policy. All coverage/claim
+// consumers use this same lifecycle predicate.
+export function inForce(p, day) {
+  return !!p && p.boundDay != null && !p.voided &&
+    p.boundDay + BINDING_WAIT_DAYS <= day &&
+    (p.nonrenewalDay == null || day < p.nonrenewalDay);
+}
+export function coverageStatus(g) {
+  const result = { pending: 0, active: 0, tooLate: 0, expired: 0 };
+  for (const p of Object.values(g.parcels)) {
+    if (!inBook(g, p) || p.boundDay == null || p.voided) continue;
+    if (p.nonrenewalDay != null && p.nonrenewalDay <= g.day) result.expired += p.demand;
+    else if (p.boundDay + BINDING_WAIT_DAYS > g.scene.floodDay) result.tooLate += p.demand;
+    else if (inForce(p, g.day)) result.active += p.demand;
+    else result.pending += p.demand;
+  }
+  return result;
+}
+
 export function tick(g) {
   if (g.phase !== 'play') return g;
   g.day += 1;
   g.battery = BATTERY_PER_DAY; // spend-or-lose refill
   g.cone = coneAt(g, g.day);
 
-  // Premium accrual: every in-force policy earns ~$2.19/day per demand unit.
-  // §61.11(d) — a bind counts only after the 30-day wait matures.
+  // Annual written premium at first activation, not daily earned premium.
+  // An illustrative policy-book/event-loss comparison, not insurer income.
   for (const p of Object.values(g.parcels)) {
-    if (p.boundDay != null && !p.voided && p.boundDay + BINDING_WAIT_DAYS <= g.day) {
-      g.premiums += PREMIUM_PER_DAY * p.demand;
+    if (!p.premiumWritten && inForce(p, g.day)) {
+      p.premiumWritten = true;
+      g.premiums += ANNUAL_PREMIUM_PER_HOME * p.demand;
     }
   }
 
@@ -185,18 +205,19 @@ export function act(g, tool, zcta) {
   }
   if (tool === 'bind') {
     if (!inBook(g, p)) { say(g, `${p.zcta} outside your book`); return { ok: false }; }
-    g.battery -= 1;
+    if (p.boundDay != null) { say(g, 'already bound — existing coverage unchanged'); return { ok: false }; }
     if (p.frozen) {
+      g.battery -= 1;
       p.voided = true; g.penalties.push(`voided bind ${p.zcta} (moratorium)`); g.fines += FINE_PER_STRIKE;
-      say(g, `§61.11 strike — bind inside moratorium is VOID`);
+      say(g, 'moratorium strike — new bind is VOID; no coverage created');
       return { ok: true, voided: true };
     }
-    if (g.pods <= 0) { say(g, 'no pods left'); g.battery += 1; return { ok: false }; }
-    if (p.boundDay != null) return { ok: false };
-    g.pods -= 1; g.boundCount += 1; p.boundDay = g.day;
+    if (g.pods <= 0) { say(g, 'no pods left'); return { ok: false }; }
+    g.battery -= 1; g.pods -= 1; g.boundCount += 1; p.boundDay = g.day;
+    p.voided = false;
     const matures = g.day + BINDING_WAIT_DAYS;
     say(g, `bound ${p.zcta} — in force day ${matures}${matures > g.scene.floodDay ? ' · AFTER the water' : ''}`);
-    return { ok: true };
+    return { ok: true, matures, timely: matures <= g.scene.floodDay };
   }
   if (tool === 'mitigate') {
     if (!inBook(g, p)) { say(g, `${p.zcta} outside your book`); return { ok: false }; }
@@ -206,15 +227,17 @@ export function act(g, tool, zcta) {
     return { ok: true };
   }
   if (tool === 'pickup') {
+    if (!inBook(g, p) || !inForce(p, g.day) || p.nonrenewalDay != null) {
+      say(g, 'no eligible active policy to non-renew'); return { ok: false };
+    }
     g.battery -= 1;
     if (g.shield) {
       g.penalties.push(`illegal pickup ${p.zcta} (§675.1 shield)`); g.fines += FINE_PER_STRIKE;
       say(g, 'Commissioner fine — non-renewal inside the shield');
       return { ok: true, fined: true };
     }
-    if (p.boundDay == null) { g.battery += 1; return { ok: false }; }
-    p.boundDay = null; g.pods += 1;
-    say(g, `non-renewal filed on ${p.zcta} — 75-day fuse started`);
+    p.nonrenewalDay = g.day + NONRENEWAL_FUSE_DAYS;
+    say(g, `non-renewal filed on ${p.zcta} — scheduled day ${p.nonrenewalDay}; coverage remains active`);
     return { ok: true };
   }
   return { ok: false };
@@ -240,15 +263,19 @@ function resolveFlood(g) {
   for (const p of Object.values(g.parcels)) {
     if (!p.flooded) continue;
     g.floodedCount += 1;
-    const inForce = p.boundDay != null && p.boundDay + BINDING_WAIT_DAYS <= s.floodDay;
-    if (inForce) {
+    if (!inBook(g, p)) continue;
+    if (inForce(p, s.floodDay)) {
       covered += p.demand;
       g.coveredParcels.push({ zcta: p.zcta, sfha: p.sfha });
-      // ZCTA mean paid loss (NFIP) × homes covered; county median as
-      // fallback, mitigation earns the CRS credit.
-      g.claims += (p.sev || s.severity) * p.demand * (p.mitigated ? 1 - MITIGATION_CREDIT : 1);
-    } else if (!p.mitigated && inBook(g, p)) {
-      g.fairPlan += 1;
+      // Coverage applies to all insured homes in the book; modeled claims
+      // apply only to an explicit illustrative fraction of exposed homes.
+      const affected = Math.min(p.demand, Math.max(1, Math.round(p.demand * FLOODED_HOME_CLAIM_FRACTION)));
+      g.claimHomes += affected;
+      g.claims += (p.sev || s.severity) * affected * (p.mitigated ? 1 - MITIGATION_CREDIT : 1);
+    } else {
+      g.fairPlan += 1; // legacy API field: uncovered flooded areas, NOT referrals
+      g.uninsuredFloodedHomes += p.demand;
+      if (p.mitigated) g.mitigatedUninsuredHomes += p.demand;
     }
   }
   g.coveredWeight = covered;
@@ -264,7 +291,7 @@ export function evalMedals(g) {
     cleanbook: () => g.penalties.length === 0,
     ninth: () => {
       const h = g.parcels[g.householdZcta];
-      return h?.boundDay != null && h.boundDay + BINDING_WAIT_DAYS <= s.floodDay;
+      return !!h && inBook(g, h) && h.flooded && inForce(h, s.floodDay);
     },
   };
   return (s.challenges || []).filter((id) => checks[id]?.()).map((id) => id);
