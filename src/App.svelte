@@ -3,14 +3,14 @@
   import maplibregl from 'maplibre-gl';
   import 'maplibre-gl/dist/maplibre-gl.css';
   import { MapboxOverlay } from '@deck.gl/mapbox';
-  import { SCENES, FLOOD_PHYSICS, BINDING_WAIT_DAYS, DAY_MS, CHALLENGES } from './rules.js';
+  import { SCENES, FLOOD_PHYSICS, BINDING_WAIT_DAYS, DAY_MS, FIRST_DECISION_MS, ANNUAL_PREMIUM_PER_HOME, FLOODED_HOME_CLAIM_FRACTION, CHALLENGES } from './rules.js';
   import { sceneStyle } from './sceneStyle.js';
   import { loadPack, loadRegistry, loadSceneManifest } from './packLoader.js';
   import { THUMBS } from './thumbs.js';
   import { getGeojson, buildLayers } from './deckScene.js';
   import { leveesFor, leveeTrips, warLayersTo } from './warroom.js';
   import { buildBrief } from './briefing.js';
-  import { createGame, tick, act, evalMedals } from './game.js';
+  import { createGame, tick, act, evalMedals, inBook, inForce } from './game.js';
   import { startAudio, setRain, tickSound, deadSound, breach, bookBell } from './audio.js';
   import { loadProfile, createProfile, suggestHandle, postScore, getBoard } from './profile.js';
   import { train, ALGOS } from './rl/train.js';
@@ -27,6 +27,8 @@
   let waterT = $state(0);
   let scanned = $state(null);
   let timer = null;
+  let floodTimer = null;
+  let planningSeconds = $state(0);
   let profile = $state(loadProfile());
   let board = $state(null);
   let regEmail = $state('');
@@ -102,7 +104,7 @@
       g = createGame(scene, { features }, undefined, share);
       refresh();
     });
-    return () => { clearInterval(timer); clearInterval(warAnim); clearTimeout(briefTimer); map?.remove(); };
+    return () => { clearInterval(timer); clearInterval(floodTimer); clearInterval(warAnim); clearTimeout(briefTimer); map?.remove(); };
   });
 
   let negRung = false; // margin-call bell — edge-triggered on net<0
@@ -147,9 +149,21 @@
   function startShift() {
     if (brief) skipBrief();
     startAudio();
+    mode = 'manual';
     g.phase = 'play';
     refresh();
     clearInterval(timer);
+    const until = performance.now() + FIRST_DECISION_MS;
+    planningSeconds = Math.ceil(FIRST_DECISION_MS / 1000);
+    timer = setInterval(() => {
+      planningSeconds = Math.max(0, Math.ceil((until - performance.now()) / 1000));
+      if (planningSeconds === 0) startStormClock();
+    }, 200);
+  }
+
+  function startStormClock() {
+    clearInterval(timer);
+    planningSeconds = 0;
     timer = setInterval(() => {
       if (g.phase !== 'play') return;
       tick(g);
@@ -169,12 +183,13 @@
     map.easeTo({ center: ep, zoom: Math.max(scene.zoom, 12.3), pitch: 62, duration: 1900 }); // dive on the breach
     const t0 = performance.now();
     const b0 = map.getBearing();
-    const anim = setInterval(() => {
+    clearInterval(floodTimer);
+    floodTimer = setInterval(() => {
       waterT = Math.min(1, (performance.now() - t0) / 5200);
       map.easeTo({ bearing: b0 + waterT * 45, duration: 120 }); // slow orbit while the wave spreads
       refresh();
       if (waterT >= 1) {
-        clearInterval(anim); g.phase = 'done'; refresh();
+        clearInterval(floodTimer); g.phase = 'done'; refresh();
         map.easeTo({ center: scene.center, zoom: scene.zoom, pitch: 38, duration: 2200 }); // pull back — whole footprint
         if (profile) {
           g.coveredPct = coveredPct;
@@ -189,17 +204,26 @@
     const info = overlay?.pickObject?.({ x: e.point.x, y: e.point.y, radius: 4, layerIds: [`zones-${scene.id}`] });
     const zcta = info?.object?.properties?.zcta;
     if (!zcta) return;
-    const r = act(g, tool, zcta);
-    if (!r.ok) return;
-    if (tool === 'scan') { scanned = g.parcels[zcta]; tickSound(); }
+    applyAction(tool, zcta);
+  }
+
+  function applyAction(action, zcta) {
+    if (!g || g.phase !== 'play' || mode !== 'manual') return;
+    const r = act(g, action, zcta);
+    if (!r.ok) { refresh(); return; }
+    if (action === 'scan') { scanned = g.parcels[zcta]; tickSound(); }
     else if (r.voided || r.fined) deadSound();
     else tickSound();
+    if (action === 'bind' && !r.voided) {
+      scanned = null;
+      if (planningSeconds > 0 && r.timely) startStormClock();
+    }
     refresh();
   }
 
   async function pickStage(s) {
     scene = s;
-    clearInterval(timer);
+    clearInterval(timer); clearInterval(floodTimer); planningSeconds = 0;
     scanned = null; waterT = 0; hist = []; winner = null;
     negRung = false;
     trips = null; // new track, new levee bbox
@@ -214,6 +238,7 @@
   }
 
   function newGame() {
+    clearInterval(timer); clearInterval(floodTimer); planningSeconds = 0;
     g = createGame(scene, { features }, undefined, share);
     tool = 'bind'; scanned = null; waterT = 0; board = null; hist = []; winner = null; negRung = false;
     refresh();
@@ -261,6 +286,7 @@
   }
 
   function runWinner() {
+    clearInterval(floodTimer); planningSeconds = 0;
     mode = 'botwatch';
     g = createGame(scene, { features }, undefined, share);
     g.phase = 'play';
@@ -354,7 +380,7 @@
         <span class="stage">TRACK {scene.stageNo} · {scene.name.toUpperCase()}</span>
         <span class="day">DAY {g.day}/{scene.days}</span>
         <span class="res">PODS {g.pods} · ⚡{g.battery}</span>
-        {#if g.share < 100}<span class="res book">BOOK {g.share}%</span>{/if}
+        {#if g.share < 100}<span class="res book">BOOK {(100*g.bookHomes/g.totalHomes).toFixed(1)}%</span>{/if}
       </div>
       <div class="ribbon">
         <div class="fill" style="width:{(g.day / scene.days) * 100}%"></div>
@@ -371,6 +397,9 @@
     </div>
   {/if}
 
+  {#if g && g.phase === 'play'}
+    <Telemetry {g} {hist} {scene} />
+  {/if}
   <div class="map" bind:this={mapEl}></div>
 
   {#if g && g.phase === 'flood'}
@@ -383,21 +412,24 @@
   {/if}
 
   {#if g && g.phase === 'play'}
-    <Telemetry {g} {hist} {scene} />
     <div class="belt">
-      {#each scene.tools as t}
-        <button class:active={tool === t} onclick={() => (tool = t)} title={TOOL_HINT[t]}>{TOOL_LABEL[t]}</button>
+      {#each scene.tools as t (t)}
+        <button class:active={tool === t} disabled={mode !== 'manual'} onclick={() => { tool = t; if (t !== 'scan') scanned = null; }} title={TOOL_HINT[t]}>{TOOL_LABEL[t]}</button>
       {/each}
-      <span class="hint">{g.day < 4 ? 'tap a parcel — SCAN before you BIND' : TOOL_HINT[tool]}</span>
+      <span class="hint" aria-live="polite">{planningSeconds > 0 ? `Planning: ${planningSeconds}s — scan a parcel, then bind before the clock starts.` : g.day > deadlineDay ? 'Coverage placed now is too late for this storm.' : TOOL_HINT[tool]}</span>
     </div>
   {/if}
 
   {#if scanned && g?.phase === 'play'}
-    <div class="scan" onclick={() => (scanned = null)}>
-      <b>{scanned.zcta}</b> · {scanned.county}<br />
+    <div class="scan">
+      <div><b>{scanned.zcta}</b> · {scanned.county}<br />
       zone {scanned.sfha ? 'SFHA' : 'X'} · risk {Math.round(scanned.floodPct)}% · ~{scanned.demand} homes<br />
       bind today → in force day {g.day + BINDING_WAIT_DAYS}
-      {g.day + BINDING_WAIT_DAYS > scene.floodDay ? ' — AFTER THE WATER' : ''}
+      {g.day + BINDING_WAIT_DAYS > scene.floodDay ? ' — AFTER THE WATER' : ''}</div>
+      <div class="scan-actions">
+        <button disabled={!inBook(g, scanned) || scanned.boundDay != null || scanned.frozen || g.pods <= 0 || g.battery <= 0 || mode !== 'manual'} onclick={() => applyAction('bind', scanned.zcta)}>BIND THIS AREA</button>
+        <button onclick={() => (scanned = null)} aria-label="Close scan details">CLOSE</button>
+      </div>
     </div>
   {/if}
 
@@ -502,7 +534,7 @@
             </div>
           {/each}
         </div>
-        <p class="dim newhint">swipe the tracks → · new on the desk? start with TRACK 1 — it forgives.</p>
+        <p class="dim newhint">swipe the tracks → · new on the desk? start with TRACK 1 — fewer tools.</p>
         <p class="brief"><b class="pace">{scene.stageNo ? `TRACK ${scene.stageNo} · ` : 'COMMUNITY · '}{scene.name.toUpperCase()}</b><br />{scene.event}</p>
         {#if scene.sheet}
           <div class="sheet">
@@ -510,7 +542,7 @@
             {@render paceNotes(scene)}
             <div class="chips">
               {#each scene.challenges ?? [] as c}
-                <span class="chip medal">★ {CHALLENGES[c].label} — {CHALLENGES[c].desc}</span>
+                <span class="chip medal">★ {CHALLENGES[c].label} — {c === 'ninth' && household && !inBook(g, household) ? 'unavailable: household outside your book' : CHALLENGES[c].desc}</span>
               {/each}
             </div>
           </div>
@@ -521,7 +553,7 @@
             <button class="chip" class:active={share === sh} onclick={() => { share = sh; newGame(); }}>{sh === 100 ? 'whole market' : `${sh}%`}</button>
           {/each}
           {#if g?.share < 100}
-            <span class="dim">{g.bookHomes.toLocaleString()} of {g.totalHomes.toLocaleString()} homes (ACS)</span>
+            <span class="dim">{g.bookHomes.toLocaleString()} of {g.totalHomes.toLocaleString()} homes (ACS) · actual {(100*g.bookHomes/g.totalHomes).toFixed(1)}%</span>
           {/if}
         </div>
         <div class="modes">
@@ -566,22 +598,23 @@
           {winner?.config ? ` · ${serialize(winner.config)}` : ''}
         </p>
         {#if g.share < 100}
-          <p class="dim">your book: {g.share}% share · {g.bookHomes.toLocaleString()} of {g.totalHomes.toLocaleString()} homes in territory — simulated draw (ACS B25001)</p>
+          <p class="dim">your book: {g.share}% target · {(100*g.bookHomes/g.totalHomes).toFixed(1)}% actual · {g.bookHomes.toLocaleString()} of {g.totalHomes.toLocaleString()} homes — whole-area draw (ACS B25001)</p>
         {/if}
         <p>
           <b>{coveredPct}%</b> of {g.share < 100 ? 'your book' : 'demand'} covered ·
-          <b>{g.fairPlan}</b> parcels to the FAIR Plan ·
+          <b>{g.uninsuredFloodedHomes.toLocaleString()}</b> homes in uninsured flooded areas ({g.fairPlan} areas) ·
           {g.boundCount} bound · {g.penalties.length} strikes
         </p>
         <p class="pnl">
-          P&amp;L ${Math.round(g.premiums).toLocaleString()} premiums
+          Illustrative book result ${Math.round(g.premiums).toLocaleString()} premiums
           − ${Math.round(g.claims).toLocaleString()} claims
           − ${Math.round(g.fines).toLocaleString()} fines
           = <b class:neg={g.premiums - g.claims - g.fines < 0}>
             ${Math.round(g.premiums - g.claims - g.fines).toLocaleString()}</b>
         </p>
-        <p class="dim">premiums ≈ $2.19/home-day · claims = ZCTA mean paid loss (NFIP claims, geocertdb; county median ${(scene.severity ?? 0).toLocaleString()} where no history) — that's actuarial science
+        <p class="dim">Annual written premium: ${ANNUAL_PREMIUM_PER_HOME}/insured home. Event losses assume {FLOODED_HOME_CLAIM_FRACTION * 100}% of insured homes in flooded areas claim the modeled mean paid loss. Game-balance assumptions, not a calibrated insurance forecast. No expenses or reinsurance modeled.
         </p>
+        <p class="dim">{g.claimHomes.toLocaleString()} modeled claim homes · {g.mitigatedUninsuredHomes.toLocaleString()} uninsured homes in mitigated flooded areas (still uninsured).</p>
         {#if scene.lesson}
           <p class="lesson">the teach: {scene.lesson}</p>
         {/if}
@@ -591,12 +624,14 @@
         {#if household}
           <p class="ledger">
             {scene.householdLabel}:
-            {#if household.boundDay != null}
-              bound day {household.boundDay} · in force day {household.boundDay + BINDING_WAIT_DAYS} ·
-              water day {scene.floodDay}
-              {household.boundDay + BINDING_WAIT_DAYS <= scene.floodDay ? ' — covered' : ' — too late'}
+            {#if !inBook(g, household)}
+              outside your selected book — medal unavailable
+            {:else if inForce(household, scene.floodDay)}
+              bound day {household.boundDay} · in force at water day {scene.floodDay} · {household.flooded ? 'covered flooded area' : 'stayed dry'}
+            {:else if household.boundDay != null}
+              bound day {household.boundDay} · not active when water arrived
             {:else if household.flooded}
-              never bound · water day {scene.floodDay} — FAIR Plan
+              uninsured flooded area
             {:else}
               never bound · stayed dry
             {/if}
@@ -657,15 +692,23 @@
 
 <style>
   :global(body) { margin: 0; background: #0b1d2a; color: #e8f0f2; font-family: system-ui; }
-  .shell { position: relative; display: grid; grid-template-rows: auto auto 1fr auto auto; height: 100dvh; }
+  .shell { position: relative; display: grid; grid-template-rows: auto auto auto minmax(0,1fr) auto auto auto; height: 100dvh; }
   header { padding: .55rem .8rem; display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
   h1 { font-size: 1rem; letter-spacing: .18em; margin: 0; }
   nav { display: flex; gap: .4rem; }
   button { background: #16303f; color: #e8f0f2; border: 1px solid #2a4a5c; border-radius: .4rem; padding: .35rem .7rem; font-size: .85rem; }
   button.active { background: #2a6f8e; border-color: #4fa3c4; }
-  .map { min-height: 0; }
+  header { grid-row: 1; }
+  .map { grid-row: 4; min-height: 0; min-width: 0; }
+  footer { grid-row: 7; }
+  nav { flex-wrap: wrap; }
+  @media (max-width: 450px) {
+    header { padding: .3rem .5rem; gap: .3rem; }
+    nav { gap: .25rem; }
+    nav button { padding: .3rem .4rem; font-size: .72rem; }
+  }
 
-  .hud { padding: .2rem .8rem .4rem; font-size: .78rem; }
+  .hud { grid-row: 2; padding: .2rem .8rem .4rem; font-size: .78rem; }
   .hud-row { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
   .day { color: #ffd97a; font-weight: 700; }
   .res { color: #9fd3e8; }
@@ -675,14 +718,16 @@
   .flag.red { filter: saturate(1.4); }
   .ticker { margin-top: .35rem; color: #ffd97a; font-size: .78rem; min-height: 1em; }
 
-  .belt { display: flex; gap: .4rem; padding: .4rem .8rem; align-items: center; flex-wrap: wrap; }
-  .belt button { font-weight: 700; letter-spacing: .06em; }
-  .hint { font-size: .72rem; color: #8fb3c0; margin-left: auto; }
+  .belt { grid-row: 6; display: flex; gap: .4rem; padding: .4rem .8rem; align-items: center; flex-wrap: wrap; }
+  .belt button { font-weight: 700; letter-spacing: .06em; min-height: 44px; touch-action: manipulation; }
+  .hint { font-size: .72rem; color: #8fb3c0; flex: 1 0 100%; min-height: 2em; }
 
-  .scan { position: absolute; left: .8rem; bottom: 5.2rem; background: rgba(11,29,42,.92); border: 1px solid #2a4a5c; border-radius: .5rem; padding: .5rem .7rem; font-size: .78rem; z-index: 5; }
+  .scan { grid-row: 5; display: flex; flex-wrap: wrap; gap: .35rem; justify-content: space-between; background: rgba(11,29,42,.92); border: 1px solid #2a4a5c; border-radius: .5rem; padding: .4rem .7rem; font-size: .78rem; }
+  .scan-actions { display: flex; gap: .3rem; align-items: center; }
+  .scan-actions button { min-height: 44px; touch-action: manipulation; }
 
   .overlay { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(6,15,22,.78); z-index: 10; }
-  .card { background: #0d2231; border: 1px solid #2a4a5c; border-radius: .8rem; padding: 1.4rem 1.6rem; max-width: 320px; text-align: center; }
+  .card { background: #0d2231; border: 1px solid #2a4a5c; border-radius: .8rem; padding: 1.4rem 1.6rem; max-width: min(320px, calc(100vw - 3.8rem)); max-height: 90dvh; overflow-y: auto; text-align: center; }
   .card h2 { letter-spacing: .2em; margin: 0 0 .6rem; font-size: 1.15rem; }
   .tag { color: #4fa3c4; font-weight: 700; font-size: .9rem; }
   .brief, .verdict, .ledger { font-size: .82rem; color: #b8d4de; line-height: 1.5; }
